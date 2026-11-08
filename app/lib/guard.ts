@@ -137,3 +137,13 @@ export const noCopyProps = {
 };
 
 export const fmtAway = (ms?: number) => (!ms ? "0 วิ" : ms < 60000 ? `${Math.round(ms / 1000)} วิ` : `${Math.floor(ms / 60000)} นาที ${Math.round((ms % 60000) / 1000)} วิ`);
+
+// ── เกณฑ์ผ่านตามการยินยอมใช้กล้อง (ช่วงหักคะแนน) ──
+//   ใช้กล้อง = ถูก 80% ขึ้นไป · ไม่ใช้กล้อง / กล้องใช้ไม่ได้ = ต้องถูกครบทุกข้อ (ระบบกันสลับหน้าจอยังทำงาน)
+//   ช่วงทดลอง (ก่อน GUARD_ENFORCE_FROM) และรอบฝึกหลังผ่านแล้ว = เกณฑ์เดิมของคอร์ส
+export type CamMode = "cam" | "nocam" | "camfail";
+export const CAM_PASS_RATIO = 0.8;
+export function passNeed(total: number, o: { mode: GuardMode; guarded: boolean; cm?: CamMode; passMin?: number }): number {
+  if (o.mode === "enforce" && o.guarded) return o.cm === "cam" ? Math.ceil(total * CAM_PASS_RATIO - 1e-9) : total;
+  return Math.min(total, o.passMin ?? total);
+}

@@ -31,7 +31,7 @@ import {
 import { GRADES, ROSTER, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
 import VocabAdmin from "./_vocab/VocabAdmin";
-import { GuardMark, LegacyPanel, UnlockButton, guardTip, isFlagged } from "./_parts/AdminTools";
+import { GuardMark, LegacyPanel, UnlockButton, guardEvents, guardTip, isFlagged } from "./_parts/AdminTools";
 
 // ── สิทธิ์เข้าหน้า /admin (เหมือนเดิม) ──
 const ADMIN_EMAIL = "kawpeerawat@gmail.com";
@@ -268,7 +268,7 @@ export default function AdminDashboard() {
     const list = [...rosterRows, ...extraRows];
     const grades = mode === "grades";
     const headers = grades
-      ? ["ห้อง", "เลขที่", "ชื่อ-สกุล", ...lessons.map((l) => `${L}${l.hour} (เต็ม ${l.questions.length})`), `ผ่าน (${L})`, `คะแนนรวม (เต็ม ${fullScore}) · ${byFirst ? "คะแนนรอบแรก" : "คะแนนดีที่สุด"}`, "หมายเหตุ (* = ใช้คะแนนดีที่สุด/เทียบจากแบบเดิม · ⚡ = ทำเร็วผิดปกติ · ↗n/🚩n = ออกจากหน้าในรอบแรก n ครั้ง)", "ชื่อที่พิมพ์ในแอป", "อีเมล", "ทำล่าสุด"]
+      ? ["ห้อง", "เลขที่", "ชื่อ-สกุล", ...lessons.map((l) => `${L}${l.hour} (เต็ม ${l.questions.length})`), `ผ่าน (${L})`, `คะแนนรวม (เต็ม ${fullScore}) · ${byFirst ? "คะแนนรอบแรก" : "คะแนนดีที่สุด"}`, "หมายเหตุ (* = ใช้คะแนนดีที่สุด/เทียบจากแบบเดิม · ⚡ = ทำเร็วผิดปกติ · ↗ = ออกจากหน้า · 📷 = บังใบหน้า (ครั้ง) · 🚩 = รวม 3 ครั้งขึ้นไป · 🚫 = ไม่ใช้กล้อง)", "ชื่อที่พิมพ์ในแอป", "อีเมล", "ทำล่าสุด"]
       : ["ห้อง", "เลขที่", "ชื่อ-สกุล", "ชื่อที่พิมพ์ในแอป", "อีเมล", ...lessons.map((l) => `${L}${l.hour}`), `ผ่าน (${L})`, "ทำล่าสุด"];
     const lines = list.map((r) =>
       (grades
@@ -279,7 +279,8 @@ export default function AdminDashboard() {
             [
               ...lessons.filter((l) => gradeCell(r.progress[l.id], l.questions.length)?.star).map((l) => `${L}${l.hour}*`),
               ...lessons.filter((l) => gradeCell(r.progress[l.id], l.questions.length)?.fast).map((l) => `${L}${l.hour}⚡`),
-              ...lessons.filter((l) => (r.progress[l.id]?.gl ?? 0) > 0).map((l) => `${L}${l.hour}${isFlagged(r.progress[l.id]) ? "🚩" : "↗"}${r.progress[l.id]?.gl}`),
+              ...lessons.filter((l) => guardEvents(r.progress[l.id]) > 0).map((l) => `${L}${l.hour}${isFlagged(r.progress[l.id]) ? "🚩" : ""}↗${r.progress[l.id]?.gl ?? 0}📷${r.progress[l.id]?.gc ?? 0}`),
+              ...lessons.filter((l) => r.progress[l.id]?.cm === "nocam" || r.progress[l.id]?.cm === "camfail").map((l) => `${L}${l.hour}${r.progress[l.id]?.cm === "nocam" ? "🚫ไม่ใช้กล้อง" : "⚠️กล้องใช้ไม่ได้"}`),
             ].join(" "),
             r.typedNames.join(" / "), r.emails.join(" / "),
             r.activeAt ? new Date(r.activeAt).toLocaleString("th-TH") : "",
@@ -597,7 +598,7 @@ export default function AdminDashboard() {
                   </table>
                 </div>
                 <p className="text-[11px] text-gray-500 px-4 py-3">
-                  ✓ = ผ่าน ({passText}) · ตัวเลข = คะแนนดีที่สุดที่ยังไม่ผ่าน · ⚡ = ทำเร็วผิดปกติ (เฉลี่ยไม่ถึง 5 วินาทีต่อข้อ){fastRows > 0 ? ` — ${fastRows} คนในมุมมองนี้` : ""} · ↗n = ออกจากหน้า n ครั้งในรอบแรก · 🚩 = ออกครบ 3 ครั้งขึ้นไป (ควรเรียกมาถาม) · 🔓 = เปิด{L}ล่วงหน้าให้รายคน · ชี้ที่ช่องเพื่อดูคะแนนรอบแรก เวลาที่ใช้ จำนวนรอบ และวันที่ผ่าน · หัวคอลัมน์ = {L}ที่
+                  ✓ = ผ่าน ({passText}) · ตัวเลข = คะแนนดีที่สุดที่ยังไม่ผ่าน · ⚡ = ทำเร็วผิดปกติ (เฉลี่ยไม่ถึง 5 วินาทีต่อข้อ){fastRows > 0 ? ` — ${fastRows} คนในมุมมองนี้` : ""} · ↗n = ออกจากหน้า n ครั้ง · 📷n = มีอะไรบังใบหน้า n ครั้ง · 🚫 = ไม่ใช้กล้อง · 🚩 = รวม 3 ครั้งขึ้นไป (ควรเรียกมาถาม) · 🔓 = เปิด{L}ล่วงหน้าให้รายคน · ชี้ที่ช่องเพื่อดูคะแนนรอบแรก เวลาที่ใช้ จำนวนรอบ และวันที่ผ่าน · หัวคอลัมน์ = {L}ที่
                 </p>
               </div>
             )}
@@ -664,7 +665,7 @@ export default function AdminDashboard() {
                 </div>
                 <p className="text-[11px] text-gray-500 px-4 py-3">
                   ตัวเลข = {byFirst ? "คะแนนรอบแรก" : "คะแนนดีที่สุด"}ของ{L}นั้น (เต็ม {qn}) · เขียว = ผ่าน ({passText}) · รวม = ผลรวมทุก{L} (เต็ม {fullScore}) ·
-                  {byFirst ? " * = ทำก่อนเริ่มเก็บคะแนนรอบแรก (ใช้คะแนนดีที่สุดแทน) หรือทำแบบเดิม 10 ข้อ (เทียบเป็นคะแนนเต็มปัจจุบัน) ·" : ""} ⚡ = ทำเร็วผิดปกติ · ↗n / 🚩 = ออกจากหน้าในรอบแรก (🚩 = 3 ครั้งขึ้นไป) · กด “⬇ สมุดคะแนน CSV” เพื่อนำไปลงคะแนน
+                  {byFirst ? " * = ทำก่อนเริ่มเก็บคะแนนรอบแรก (ใช้คะแนนดีที่สุดแทน) หรือทำแบบเดิม 10 ข้อ (เทียบเป็นคะแนนเต็มปัจจุบัน) ·" : ""} ⚡ = ทำเร็วผิดปกติ · ↗n ออกจากหน้า · 📷n บังใบหน้า · 🚫 ไม่ใช้กล้อง · 🚩 รวม 3 ครั้งขึ้นไป · กด “⬇ สมุดคะแนน CSV” เพื่อนำไปลงคะแนน
                 </p>
               </div>
             )}

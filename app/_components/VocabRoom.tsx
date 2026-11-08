@@ -46,7 +46,8 @@ import {
 } from "../lib/vocab300";
 import { displayName, roomOf } from "../lib/names";
 import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, thaiDate, type SyncState } from "../lib/sync";
-import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, useLeaveGuard } from "../lib/guard";
+import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, useLeaveGuard, type CamMode } from "../lib/guard";
+import { CamBox, CamChooser, COVER_FACE_MS, loadCamChoice, saveCamChoice, useCameraGuard } from "./CamGuard";
 
 // ───────── ตัวช่วยแสดงผล ─────────
 function Rich({ text, className = "" }: { text: string; className?: string }) {
@@ -328,6 +329,9 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
   const [sToday, setSToday] = useState(() => serverToday()); // วันที่ตามเซิร์ฟเวอร์ (ใช้ล็อกชุดตามวันเรียน)
   const [unlockN, setUnlockN] = useState(() => loadLocalUnlock(email).v300 || 0); // ครูเปิดให้ล่วงหน้าถึงชุดที่ … (รายคน)
   const [checkGate, setCheckGate] = useState(false); // หน้ากติกาก่อนรอบทบทวน (รอบที่เข้าสมุดคะแนน)
+  const [camWant, setCamWant] = useState<boolean>(() => loadCamChoice(email) ?? true);
+  const [roundCam, setRoundCam] = useState<CamMode>("nocam");
+  const [camNotice, setCamNotice] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState(0);
   const [showRank, setShowRank] = useState(false);
   const [rank, setRank] = useState<RankEntry[] | null>(null);
@@ -452,6 +456,25 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
     return true;
   };
   const guard = useLeaveGuard(mode === "CHECK" && !checkGate, mode === "CHECK" && !checkGate && curItem && picked === null && curItem.retry === 0 ? curItem.wid : null, skipCheckItem);
+  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 1.5 วินาที → ช่วงหักคะแนนข้ามคำ · ช่วงทดลองเตือน+บันทึก
+  const cam = useCameraGuard(() => {
+    const skipped = curItem ? skipCheckItem(curItem.wid) : false;
+    setCamNotice(
+      gMode === "enforce"
+        ? skipped
+          ? `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
+          : `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที`
+        : `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
+    );
+    return skipped;
+  });
+  const { arm: camArm, stop: camStop } = cam;
+  useEffect(() => {
+    camArm(mode === "CHECK" && !checkGate && roundCam === "cam" && picked === null);
+  }, [camArm, mode, checkGate, roundCam, picked, qi]);
+  useEffect(() => {
+    if (mode !== "CHECK") camStop();
+  }, [camStop, mode]);
 
   // ── เริ่มชุดเรียนใหม่ ──
   const startWord = (i: number) => {
@@ -586,6 +609,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
 
   const nextQuestion = async () => {
     guard.clearNotice();
+    setCamNotice(null);
     if (qi + 1 < queue.length) {
       setQi(qi + 1);
       setPicked(null);
@@ -619,7 +643,15 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
       let p = passSet(progRef.current, words, k, today, { score });
       // แนบผลการเฝ้าดู (ออกจากหน้า / เวลาที่หายไป) ไว้กับชุดที่ผ่าน ให้ครูเห็น
       const g = guard.stats(voidedRef.current, gMode);
-      p = { ...p, sets: { ...p.sets, [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode } } };
+      const cc = cam.counts();
+      cam.stop();
+      p = {
+        ...p,
+        sets: {
+          ...p.sets,
+          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, cm: roundCam, gc: cc.covers, gca: cc.coverMs },
+        },
+      };
       p = addDay(p, today, { c: score, x: Object.keys(first).length - score });
       setProg(p);
       const rows = setWords(words, k).map((w) => ({ wid: w.id, ok: !!first[w.id] }));
@@ -1070,7 +1102,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
   if (mode === "CHECK" && checkGate) {
     return (
       <div className="animate-fadeIn mt-2">
-        <button type="button" onClick={() => { setCheckGate(false); setMode("HOME"); scrollTop(); }} className="mb-4 text-sm font-bold text-[#003399] hover:underline">← กลับ</button>
+        <button type="button" onClick={() => { cam.stop(); setCheckGate(false); setMode("HOME"); scrollTop(); }} className="mb-4 text-sm font-bold text-[#003399] hover:underline">← กลับ</button>
         <Steps active={5} />
         <div className="border-4 border-[#003399] rounded-3xl p-5 mb-4">
           <div className="text-4xl text-center mb-1">📝</div>
@@ -1081,15 +1113,33 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             <li><b>อยู่ในหน้านี้ตลอด</b> จนผ่านชุด — ห้ามสลับแอป สลับแท็บ กลับหน้าโฮม หรือเรียก Gemini / วงกลมค้นหา · คลุมหรือคัดลอกโจทย์ไม่ได้</li>
             <li>
               {gMode === "enforce"
-                ? <>ออกจากหน้า หรือมีหน้าต่างอื่น (เช่น Gemini / วงกลมค้นหา) บังนานเกิน 3 วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
-                : <>ช่วงทดลอง: ระบบ <b>บันทึก</b> การออกจากหน้าให้ครูเห็น (ยังไม่หักคะแนน)</>}
+                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที หรือ (ถ้าใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไปนานเกิน {COVER_FACE_MS / 1000} วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
+                : <>ช่วงทดลอง (ถึง 15 พ.ย.): ระบบ <b>บันทึก</b> การออกจากหน้าและการบังใบหน้าให้ครูเห็น (ยังไม่หักคะแนน)</>}
             </li>
             <li>ออกจากหน้าครบ {GUARD_FLAG_AT} ครั้ง ครูจะเห็นเครื่องหมาย 🚩</li>
           </ol>
         </div>
-        <button onClick={() => { guard.reset(); setCheckGate(false); scrollTop(); }} className="w-full py-4 bg-[#003399] text-[#FFD700] font-black rounded-2xl shadow-lg text-lg">
-          เข้าใจแล้ว เริ่มรอบทบทวน →
-        </button>
+        <CamChooser
+          cam={cam}
+          want={camWant}
+          setWant={(on) => {
+            setCamWant(on);
+            saveCamChoice(email, on);
+          }}
+          camRule="ใช้กล้องยืนยันว่าทำเอง"
+          noCamRule="ใช้ระบบกันสลับหน้าจอ"
+          note={gMode === "enforce" ? undefined : "ช่วงทดลองถึง 15 พ.ย.: บันทึกให้ครูเห็นอย่างเดียว"}
+          startLabel="เข้าใจแล้ว เริ่มรอบทบทวน"
+          onStart={(cm) => {
+            setRoundCam(cm);
+            if (cm !== "cam") cam.stop();
+            cam.resetCounts();
+            setCamNotice(null);
+            guard.reset();
+            setCheckGate(false);
+            scrollTop();
+          }}
+        />
       </div>
     );
   }
@@ -1108,6 +1158,13 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
       <div className="animate-fadeIn mt-2">
         <SessionBar label={label} warn={warn} confirmExit={confirmExit} setConfirmExit={setConfirmExit} onExit={exitSession} />
         {(mode === "LEARN" || mode === "CHECK") && <Steps active={mode === "LEARN" ? 4 : 5} />}
+        {mode === "CHECK" && camNotice && (
+          <div className={`rounded-xl p-3 mb-3 text-sm font-bold flex items-start gap-2 ${gMode === "enforce" ? "bg-orange-100 text-orange-900 border-2 border-orange-300" : "bg-amber-50 text-amber-900 border-2 border-amber-200"}`}>
+            <span className="flex-1">{camNotice}</span>
+            <button onClick={() => setCamNotice(null)} className="shrink-0 text-xs underline">รับทราบ</button>
+          </div>
+        )}
+        {mode === "CHECK" && roundCam === "cam" && <CamBox cam={cam} floating />}
         {mode === "CHECK" && guard.notice && (
           <div className={`rounded-xl p-3 mb-3 text-sm font-bold flex items-start gap-2 ${gMode === "enforce" ? "bg-orange-100 text-orange-900 border-2 border-orange-300" : "bg-amber-50 text-amber-900 border-2 border-amber-200"}`}>
             <span className="flex-1">{noticeText(guard.notice, gMode, "คำ").replace("คำนี้ถูกข้าม", "คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ")}</span>
