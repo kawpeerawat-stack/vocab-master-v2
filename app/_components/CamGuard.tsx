@@ -10,7 +10,7 @@
 // ─────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export const COVER_FACE_MS = 1500; // บังต่อเนื่องนานเท่านี้ = นับ 1 ครั้ง
+export const COVER_FACE_MS = 300; // บังต่อเนื่องนานเท่านี้ (~2–3 ภาพ) = นับทันที 1 ครั้ง — กรองแค่ภาพที่หาหน้าไม่เจอเพียงภาพเดียว (8 พ.ย. ครูขอให้นับทันที)
 export const UPPER_CORR_MIN = 0.3; // ความคล้ายของบริเวณตา–หน้าผากกับตอนเทียบหน้า ต่ำกว่านี้ = มีอะไรบัง
 const BASE = "/mediapipe/face_detection";
 const TW = 24, TH = 12; // ขนาดภาพย่อบริเวณตา–หน้าผาก (ใช้เทียบเท่านั้น ไม่เก็บ)
@@ -176,12 +176,9 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
       s.fired = true;
       s.covers++;
       const skipped = onCoverRef.current?.(miss);
-      if (skipped) {
-        // ข้ามข้อแล้ว → เริ่มนับใหม่สำหรับข้อถัดไป
-        s.coverMs += miss;
-        s.missStart = t;
-        s.fired = false;
-      }
+      void skipped;
+      // บังต่อเนื่อง = นับครั้งเดียว (ข้ามข้อเดียว) · ต้องเห็นหน้าอีกครั้งจึงนับครั้งใหม่
+      // ระหว่างที่ยังบังอยู่ หน้าทำข้อจะซ่อนโจทย์ไว้ (ดู CoverShield) จึงถ่ายโจทย์ข้อถัดไปไม่ได้
     }
   }, []);
 
@@ -222,7 +219,7 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
         loopRef.current = requestAnimationFrame(tick);
         const t = now();
         const vv = videoRef.current;
-        if (busy || t - lastSend < 150 || !vv || vv.readyState < 2) return; // ~6 ภาพ/วินาที
+        if (busy || t - lastSend < 100 || !vv || vv.readyState < 2) return; // ~10 ภาพ/วินาที (เครื่องช้าได้น้อยกว่านี้)
         busy = true;
         lastSend = t;
         detRef.current?.send({ image: vv }).catch(() => undefined).finally(() => { busy = false; });
@@ -246,12 +243,7 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
 
   // เริ่ม/หยุดนับการบัง (ระหว่างทำข้อ)
   const arm = useCallback((on: boolean) => {
-    const s = st.current;
-    s.armed = on;
-    if (on) {
-      s.fired = false;
-      if (s.missStart) s.missStart = now(); // เริ่มนับใหม่
-    }
+    st.current.armed = on;
   }, []);
   const counts = useCallback((): CamCounts => ({ covers: st.current.covers, coverMs: st.current.coverMs }), []);
   const resetCounts = useCallback(() => {
@@ -385,6 +377,36 @@ export function CamChooser({
           {startLabel} (ไม่ใช้กล้อง) →
         </button>
       )}
+    </div>
+  );
+}
+
+// แถบนับถอยหลัง (จับเวลาต่อข้อ · ไม่ใช้กล้อง)
+export function TimerBar({ left, limit }: { left: number; limit: number }) {
+  const pct = Math.max(0, Math.min(100, (left / limit) * 100));
+  const s = Math.ceil(left / 1000);
+  const warn = s <= 5;
+  return (
+    <div className="mb-3" aria-label={`เหลือเวลา ${s} วินาที`}>
+      <div className="flex justify-between text-[11px] font-black mb-1">
+        <span className="text-gray-500">⏱ จับเวลาข้อนี้ ({Math.round(limit / 1000)} วินาที)</span>
+        <span className={`tabular-nums ${warn ? "text-rose-600" : "text-[#003399]"}`} data-timer={s}>{s} วิ</span>
+      </div>
+      <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+        <div className={`h-full transition-[width] duration-200 ${warn ? "bg-rose-500" : "bg-[#003399]"}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+// ระหว่างที่มีอะไรบังใบหน้า (ใช้กล้อง) → ซ่อนโจทย์และตัวเลือก จนกว่าจะเห็นหน้าอีกครั้ง
+export const isCovered = (cam: { status: CamStatus; visible: boolean; missMs: number }) => cam.status === "ready" && !cam.visible && cam.missMs >= COVER_FACE_MS;
+export function CoverShield() {
+  return (
+    <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-6 mb-4 text-center" data-shield="1">
+      <div className="text-4xl mb-1">📷</div>
+      <p className="font-black text-rose-800">มีอะไรบังใบหน้าอยู่</p>
+      <p className="text-sm font-bold text-rose-700 mt-1">เอามือ/สิ่งของออก แล้วมองหน้าจอ — โจทย์จะกลับมาเอง</p>
     </div>
   );
 }

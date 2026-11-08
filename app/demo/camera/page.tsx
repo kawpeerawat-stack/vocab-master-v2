@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────────────────────
 import { useEffect, useRef, useState } from "react";
 import { noCopyProps, noticeText, useLeaveGuard } from "../../lib/guard";
-import { CamBox, CamChooser, COVER_FACE_MS, useCameraGuard } from "../../_components/CamGuard";
+import { CamBox, CamChooser, CoverShield, COVER_FACE_MS, isCovered, useCameraGuard } from "../../_components/CamGuard";
 
 type Q = { id: string; q: string; options: string[]; answer: number };
 type Phase = "INTRO" | "QUIZ" | "DONE";
@@ -67,7 +67,7 @@ export default function CameraDemo() {
   };
   const cam = useCameraGuard(() => {
     const ok = skip("face");
-    if (ok) setCamNotice(`📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที — ข้อที่แล้วถูกข้าม (ไม่ได้คะแนน)`);
+    if (ok) setCamNotice(`📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ข้อที่แล้วถูกข้าม (ไม่ได้คะแนน)`);
     return ok;
   });
   const guard = useLeaveGuard(phase === "QUIZ", phase === "QUIZ" && cur && picked === null ? cur.id : null, (_k, kind) => skip(kind));
@@ -124,7 +124,7 @@ export default function CameraDemo() {
             <div className="bg-white rounded-2xl border-2 border-[#003399]/10 p-4 text-sm leading-relaxed">
               <h2 className="font-black text-[#003399] mb-2">ลองทำแบบนี้</h2>
               <ul className="list-disc pl-5 space-y-1">
-                <li>ยกมือถืออีกเครื่อง / สมุด / มือ ขึ้นบังตั้งแต่จมูกขึ้นไป (รวมเอียงมือถือบังแค่ช่วงตา) นานเกิน {COVER_FACE_MS / 1000} วินาที → ข้ามข้อทันที</li>
+                <li>ยกมือถืออีกเครื่อง / สมุด / มือ ขึ้นบังตั้งแต่จมูกขึ้นไป (รวมเอียงมือถือบังแค่ช่วงตา) → นับทันที (~{COVER_FACE_MS / 1000} วินาที) และข้ามข้อ</li>
                 <li>สลับไปแอปอื่น หรือเรียก Gemini / วงกลมค้นหานานเกิน 3 วินาที → ข้ามข้อ</li>
                 <li>ลองคลุมข้อความโจทย์ → คัดลอกไม่ได้</li>
               </ul>
@@ -141,7 +141,7 @@ export default function CameraDemo() {
               want={want}
               setWant={setWant}
               camRule="นักเรียน: ผ่านเมื่อถูก 80%"
-              noCamRule="นักเรียน: ต้องถูกครบทุกข้อ"
+              noCamRule="นักเรียน: ถูก 80% · จับเวลาข้อละ 20 วินาที"
               startLabel={`เริ่มทดลอง ${qs.length} ข้อ`}
               onStart={begin}
             />
@@ -161,10 +161,11 @@ export default function CameraDemo() {
                 <button onClick={() => { setCamNotice(null); guard.clearNotice(); }} className="text-xs underline shrink-0">รับทราบ</button>
               </div>
             )}
-            <div className="bg-gray-50 rounded-2xl p-4 mb-4" {...noCopyProps}>
+            {useCam && picked === null && isCovered(cam) && <CoverShield />}
+            <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={useCam && picked === null && isCovered(cam)} {...noCopyProps}>
               <p className="text-base font-bold text-gray-900">{strip(cur.q)}</p>
             </div>
-            <div className="space-y-2 mb-4" {...noCopyProps}>
+            <div className="space-y-2 mb-4" hidden={useCam && picked === null && isCovered(cam)} {...noCopyProps}>
               {cur.options.map((o, i) => {
                 const show = picked !== null;
                 const cls = !show ? "border-gray-200 hover:border-[#003399]" : i === cur.answer ? "border-emerald-400 bg-emerald-50" : i === picked ? "border-rose-400 bg-rose-50" : "border-gray-100 opacity-60";

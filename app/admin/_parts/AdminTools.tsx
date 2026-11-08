@@ -15,7 +15,7 @@ import { GUARD_FLAG_AT, fmtAway } from "../../lib/guard";
 //   gl = ออกจากหน้า/หน้าต่างบัง · gc = มีอะไรบังใบหน้า (กล้อง) · cm = ใช้กล้องหรือไม่ · pm = ผ่านด้วยรอบแบบไหน
 export interface GuardInfo {
   gl?: number; ga?: number; gb?: number; gv?: number; gm?: "log" | "enforce";
-  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; pm?: "cam" | "nocam" | "camfail";
+  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; gt?: number; pm?: "cam" | "nocam" | "camfail";
 }
 export const CM_TH: Record<string, string> = { cam: "📷 ใช้กล้อง", nocam: "🚫 ไม่ใช้กล้อง", camfail: "⚠️ เลือกกล้องแต่กล้องใช้ไม่ได้" };
 export const guardEvents = (g?: GuardInfo | null) => (g?.gl ?? 0) + (g?.gc ?? 0);
@@ -25,6 +25,7 @@ export function guardTip(g?: GuardInfo | null): string {
   const parts = [`ออกจากหน้า ${g.gl ?? 0} ครั้ง (รวม ${fmtAway(g.ga)})`];
   if (g.cm) parts.push(CM_TH[g.cm]);
   if (g.cm === "cam") parts.push(`มีอะไรบังใบหน้า ${g.gc ?? 0} ครั้ง${g.gca ? ` (รวม ${fmtAway(g.gca)})` : ""}`);
+  if (g.cm && g.cm !== "cam") parts.push(`หมดเวลา ${g.gt ?? 0} ข้อ`);
   if (g.gb) parts.push(`เสียโฟกัสสั้น ๆ ${g.gb} ครั้ง`);
   if (g.gm === "enforce") parts.push(`ถูกข้าม/ไม่นับ ${g.gv ?? 0} ข้อ`);
   else if (g.gm) parts.push("ช่วงทดลอง ไม่หักคะแนน");
@@ -201,6 +202,42 @@ export function LegacyPanel({ students }: { students: RawDoc[] }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── สุ่มตรวจคาบนี้ (ครูเรียกถามปากเปล่า 3 คำ · คนละไม่ถึง 1 นาที) ──
+//   ให้น้ำหนัก: 🚩 +3 · ⚡ ทำเร็วผิดปกติ +2 · ไม่ใช้กล้อง/กล้องใช้ไม่ได้ +1 · คะแนนรอบแรก ≥ 90% +1 · หมดเวลาบ่อย +1 · ที่เหลือสุ่ม (คงที่ทั้งวัน)
+export interface SpotCand { key: string; name: string; reasons: string[]; weight: number }
+function hash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0) / 4294967296;
+}
+export function pickSpot(cands: SpotCand[], seed: string, n = 3): SpotCand[] {
+  return cands
+    .map((c) => ({ c, r: c.weight + hash(seed + c.key) }))
+    .sort((a, b) => b.r - a.r)
+    .slice(0, n)
+    .map((x) => x.c);
+}
+export function SpotCheck({ title, picks, total }: { title: string; picks: SpotCand[]; total: number }) {
+  if (!picks.length) return null;
+  return (
+    <div className="bg-white rounded-2xl border-2 border-violet-200 p-4 mb-5" data-spot="1">
+      <div className="flex flex-wrap items-baseline gap-2 mb-2">
+        <h2 className="font-black text-violet-900">🎯 สุ่มตรวจคาบนี้</h2>
+        <span className="text-xs font-bold text-violet-700">{title} · เลือก {picks.length} จาก {total} คนที่ทำรอบแรกวันนี้ · ถามปากเปล่า 3 คำ</span>
+      </div>
+      <ol className="space-y-1 text-sm">
+        {picks.map((p, i) => (
+          <li key={p.key} className="flex flex-wrap gap-x-2">
+            <span className="font-black text-violet-900">{i + 1}. {p.name}</span>
+            <span className="text-xs font-bold text-gray-500">{p.reasons.length ? p.reasons.join(" · ") : "สุ่ม"}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="text-[11px] text-gray-500 mt-2">รายชื่อคงที่ทั้งวัน (รีเฟรชแล้วไม่เปลี่ยน) · นักเรียนทุกคนมีโอกาสถูกสุ่ม · คนที่มี 🚩 ⚡ หรือไม่ใช้กล้องมีโอกาสมากกว่า</p>
     </div>
   );
 }

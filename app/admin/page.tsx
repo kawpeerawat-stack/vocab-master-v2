@@ -31,7 +31,7 @@ import {
 import { GRADES, ROSTER, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
 import VocabAdmin from "./_vocab/VocabAdmin";
-import { GuardMark, LegacyPanel, UnlockButton, guardEvents, guardTip, isFlagged } from "./_parts/AdminTools";
+import { GuardMark, LegacyPanel, SpotCheck, UnlockButton, guardEvents, guardTip, isFlagged, pickSpot, type SpotCand } from "./_parts/AdminTools";
 
 // ── สิทธิ์เข้าหน้า /admin (เหมือนเดิม) ──
 const ADMIN_EMAIL = "kawpeerawat@gmail.com";
@@ -42,6 +42,11 @@ const ADMIN_USING_DEFAULT_PW = !process.env.NEXT_PUBLIC_ADMIN_PASSWORD;
 // ── ระดับชั้น: ม.6 และ ม.4 แยกกันคนละมุมมอง ไม่ปนกัน (ห้องที่อ่านไม่ออกนับอยู่ใน ม.6 ตามเดิม) ──
 const inGrade = (room: string | null, grade: string) => (room ? gradeOf(room) === grade : grade === "6");
 // ── ข้อมูลนักเรียนจาก Firestore (อ่านเฉพาะฟิลด์ที่ใช้) ──
+// วันนี้ตามเวลาไทย (เรียกตอนวาดหน้า — ใช้เลือกรายชื่อสุ่มตรวจ)
+function thaiToday(): string {
+  return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+}
+
 type StudentDoc = {
   id: string;
   name?: string;
@@ -260,6 +265,31 @@ export default function AdminDashboard() {
   const scoreOf = (r: Row) => lessons.reduce((s, l) => s + (gradeCell(r.progress[l.id], l.questions.length)?.score ?? 0), 0);
   const fastRows = [...rosterRows, ...extraRows].filter((r) => lessons.some((l) => gradeCell(r.progress[l.id], l.questions.length)?.fast)).length;
   const fullScore = lessons.reduce((s, l) => s + l.questions.length, 0);
+
+  // ── 🎯 สุ่มตรวจคาบนี้: คนที่ทำรอบแรกวันนี้ (ห้องที่เลือก) ──
+  const todayTH = thaiToday();
+  const dayOf = (t?: number) => (t ? new Date(t + 7 * 3600000).toISOString().slice(0, 10) : "");
+  const spot = (() => {
+    if (roomFilter === "ALL") return null;
+    const cands: SpotCand[] = [];
+    for (const r of [...rosterRows, ...extraRows]) {
+      const ls = lessons.filter((l) => dayOf(r.progress[l.id]?.firstAt) === todayTH);
+      if (!ls.length) continue;
+      const reasons: string[] = [];
+      let w = 0;
+      for (const l of ls) {
+        const p = r.progress[l.id]!;
+        const tag = `${L}${l.hour}`;
+        if (isFlagged(p)) { w += 3; reasons.push(`${tag} 🚩`); }
+        if ((p.fast ?? 0) > 0 || isFastAttempt(p.firstMs, p.firstTotal)) { w += 2; reasons.push(`${tag} ⚡ ทำเร็วผิดปกติ`); }
+        if (p.cm === "nocam" || p.cm === "camfail") { w += 1; reasons.push(`${tag} ${p.cm === "nocam" ? "🚫 ไม่ใช้กล้อง" : "⚠️ กล้องใช้ไม่ได้"}`); }
+        if (typeof p.first === "number" && p.firstTotal && p.first / p.firstTotal >= 0.9) { w += 1; reasons.push(`${tag} คะแนนรอบแรก ${p.first}/${p.firstTotal}`); }
+        if ((p.gt ?? 0) >= 3) { w += 1; reasons.push(`${tag} หมดเวลา ${p.gt} ข้อ`); }
+      }
+      cands.push({ key: r.key, name: `${r.no != null ? `${r.no}. ` : ""}${r.name}`, reasons, weight: w });
+    }
+    return cands.length ? { picks: pickSpot(cands, `${todayTH}|${roomFilter}|${courseId}`, 3), total: cands.length } : null;
+  })();
   const downloadCsv = () => {
     const esc = (v: string | number) => {
       const s = String(v ?? "");
@@ -515,6 +545,8 @@ export default function AdminDashboard() {
                 })}
               </div>
             </div>
+
+            {spot && <SpotCheck title={`ม.${roomFilter} · ${course.title ?? ""}`.trim()} picks={spot.picks} total={spot.total} />}
 
             {/* ── ตารางรายคน ── */}
             {mode === "matrix" && (

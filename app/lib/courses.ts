@@ -100,10 +100,11 @@ export interface LessonProgress {
   cm?: "cam" | "nocam" | "camfail";
   gc?: number;
   gca?: number;
+  gt?: number;          // หมดเวลากี่ข้อ (ไม่ใช้กล้อง · จับเวลาข้อละ 20 วินาที)
   pm?: "cam" | "nocam" | "camfail"; // ผ่านบทนี้ด้วยรอบแบบไหน (ใช้กล้อง = เกณฑ์ 80% · ไม่ใช้กล้อง = ครบทุกข้อ)
 }
 // ฟิลด์ที่ติดไปกับคะแนนรอบแรก
-const FIRST_KEYS = ["first", "firstTotal", "firstAt", "firstMs", "gl", "ga", "gb", "gv", "gm", "fqt", "cm", "gc", "gca"] as const;
+const FIRST_KEYS = ["first", "firstTotal", "firstAt", "firstMs", "gl", "ga", "gb", "gv", "gm", "fqt", "cm", "gc", "gca", "gt"] as const;
 function pickFirst(x: LessonProgress): Partial<LessonProgress> {
   const out: Record<string, unknown> = {};
   for (const k of FIRST_KEYS) if (x[k] !== undefined && x[k] !== null) out[k] = x[k];
@@ -222,7 +223,7 @@ export async function saveLessonAttempt(params: {
   ms?: number;      // เวลาที่ใช้ทำรอบนี้ (ms)
   guard?: GuardStats; // ระบบกัน AI (เฉพาะรอบที่เข้าสมุดคะแนน)
   qt?: number[];      // เวลาที่ใช้รายข้อ (วินาที)
-  cam?: { mode: "cam" | "nocam" | "camfail"; covers: number; coverMs: number }; // กล้องในรอบนี้ (รอบที่เข้าสมุดคะแนน)
+  cam?: { mode: "cam" | "nocam" | "camfail"; covers: number; coverMs: number; timeouts?: number }; // กล้องในรอบนี้ (รอบที่เข้าสมุดคะแนน)
   onSlow?: () => void;
 }): Promise<{ lesson: LessonProgress; cloudOk: boolean; issue?: SyncIssue }> {
   const { courseId, lessonId, email, name, score, total, wrongIds, passMin, ms, guard, qt, cam, onSlow } = params;
@@ -262,7 +263,7 @@ export async function saveLessonAttempt(params: {
           ...(ms ? { firstMs: ms } : {}),
           ...(guard ? { gl: guard.leaves, ga: guard.awayMs, gb: guard.blurs, gv: guard.voided, gm: guard.mode } : {}),
           ...(qt && qt.length ? { fqt: qt } : {}),
-          ...(cam ? { cm: cam.mode, gc: cam.covers, gca: cam.coverMs } : {}),
+          ...(cam ? { cm: cam.mode, gc: cam.covers, gca: cam.coverMs, gt: cam.timeouts ?? 0 } : {}),
         }
       : typeof base?.first === "number"
       ? pickFirst(base)

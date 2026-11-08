@@ -13,7 +13,7 @@
 import React, { useMemo, useState } from "react";
 import { VCourse, VProgress, VSetPass, VWord, computeStats, emptyProgress, isKnown, mergeProgress, normalizeProgress, plannedWeekNo, setPassOf, setState, todayStr } from "../../lib/vocab300";
 import { ROOMS, ROSTER, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, downloadCsv, typedMismatch } from "../../lib/roster";
-import { GuardMark, UnlockButton, guardEvents, guardTip, isFlagged } from "../_parts/AdminTools";
+import { GuardMark, SpotCheck, UnlockButton, guardEvents, guardTip, isFlagged, pickSpot, type SpotCand } from "../_parts/AdminTools";
 
 export type V300Doc = { id: string; name?: string; email?: string; v300?: VProgress; v300At?: number; unlock?: Record<string, number> };
 
@@ -108,6 +108,26 @@ export default function VocabAdmin({
     if (sortBy === "behind") list.sort((a, b) => metrics[a.key].passed - metrics[b.key].passed || metrics[a.key].seen - metrics[b.key].seen);
     return list;
   }, [visible, sortBy, metrics]);
+
+  // ── 🎯 สุ่มตรวจคาบนี้: คนที่ผ่านรอบทบทวนวันนี้ (ห้องที่เลือก) ──
+  const spot = (() => {
+    if (roomFilter === "ALL") return null;
+    const cands: SpotCand[] = [];
+    for (const r of visible) {
+      const recs = Object.entries(r.prog.sets || {}).filter(([, x]) => x.day === today && !x.legacy);
+      if (!recs.length) continue;
+      const reasons: string[] = [];
+      let w = 0;
+      for (const [k, x] of recs) {
+        if (isFlagged(x)) { w += 3; reasons.push(`ชุด ${k} 🚩`); }
+        if (x.cm === "nocam" || x.cm === "camfail") { w += 1; reasons.push(`ชุด ${k} ${x.cm === "nocam" ? "🚫 ไม่ใช้กล้อง" : "⚠️ กล้องใช้ไม่ได้"}`); }
+        if (x.score >= 10) { w += 1; reasons.push(`ชุด ${k} รอบทบทวน 10/10`); }
+        if ((x.gt ?? 0) >= 3) { w += 1; reasons.push(`ชุด ${k} หมดเวลา ${x.gt} คำ`); }
+      }
+      cands.push({ key: r.key, name: `${r.no != null ? `${r.no}. ` : ""}${r.name}`, reasons, weight: w });
+    }
+    return cands.length ? { picks: pickSpot(cands, `${today}|${roomFilter}|v300`, 3), total: cands.length } : null;
+  })();
 
   // ชุดที่ควรผ่านแล้วตามแผน ณ วันนี้ — คิดตามวันเรียนของแต่ละห้อง (ห้องที่ยังไม่ถึงคาบในสัปดาห์นี้ จะยังไม่นับชุดใหม่)
   const planRoom = roomFilter === "ALL" ? null : roomFilter;
@@ -207,6 +227,8 @@ export default function VocabAdmin({
           </div>
         ))}
       </div>
+
+      {spot && <SpotCheck title={`ม.${roomFilter} · คำศัพท์แกน 120 คำ`} picks={spot.picks} total={spot.total} />}
 
       {/* ── โหมด ── */}
       <div className="flex flex-wrap items-center gap-2 mb-4">

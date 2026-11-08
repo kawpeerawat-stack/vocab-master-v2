@@ -46,8 +46,8 @@ import {
 } from "../lib/vocab300";
 import { displayName, roomOf } from "../lib/names";
 import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, thaiDate, type SyncState } from "../lib/sync";
-import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, useLeaveGuard, type CamMode } from "../lib/guard";
-import { CamBox, CamChooser, COVER_FACE_MS, loadCamChoice, saveCamChoice, useCameraGuard } from "./CamGuard";
+import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, Q_TIME_MS, qTimeLimit, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
+import { CamBox, CamChooser, CoverShield, isCovered, loadCamChoice, saveCamChoice, TimerBar, useCameraGuard } from "./CamGuard";
 
 // ───────── ตัวช่วยแสดงผล ─────────
 function Rich({ text, className = "" }: { text: string; className?: string }) {
@@ -462,11 +462,25 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
     setCamNotice(
       gMode === "enforce"
         ? skipped
-          ? `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
-          : `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที`
-        : `📷 มีอะไรบังใบหน้านานเกิน ${COVER_FACE_MS / 1000} วินาที — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
+          ? `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
+          : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป)`
+        : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
     );
     return skipped;
+  });
+  // ไม่ใช้กล้อง: จับเวลาคำละ 20 วินาที · หมดเวลา → ช่วงหักคะแนนข้ามคำ (วนกลับท้ายรอบ) · ช่วงทดลองเตือน+บันทึก
+  const timeoutsRef = useRef(0);
+  const timed = mode === "CHECK" && !checkGate && roundCam !== "cam" && !!curItem && picked === null && curItem.retry === 0;
+  const qLimit = curItem ? qTimeLimit(curItem.options.join(" ") + " " + (byId[curItem.wid]?.ctx ?? "")) : Q_TIME_MS;
+  const timeLeft = useQuestionTimer(timed, curItem ? `${qi}:${curItem.wid}` : null, qLimit, () => {
+    if (!curItem) return;
+    timeoutsRef.current++;
+    const skipped = gMode === "enforce" ? skipCheckItem(curItem.wid) : false;
+    setCamNotice(
+      skipped
+        ? `⏱ หมดเวลา ${Math.round(qLimit / 1000)} วินาที — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
+        : `⏱ หมดเวลา ${Math.round(qLimit / 1000)} วินาที — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่ข้าม)`
+    );
   });
   const { arm: camArm, stop: camStop } = cam;
   useEffect(() => {
@@ -649,7 +663,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
         ...p,
         sets: {
           ...p.sets,
-          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, cm: roundCam, gc: cc.covers, gca: cc.coverMs },
+          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, cm: roundCam, gc: cc.covers, gca: cc.coverMs, gt: timeoutsRef.current },
         },
       };
       p = addDay(p, today, { c: score, x: Object.keys(first).length - score });
@@ -1113,7 +1127,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             <li><b>อยู่ในหน้านี้ตลอด</b> จนผ่านชุด — ห้ามสลับแอป สลับแท็บ กลับหน้าโฮม หรือเรียก Gemini / วงกลมค้นหา · คลุมหรือคัดลอกโจทย์ไม่ได้</li>
             <li>
               {gMode === "enforce"
-                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที หรือ (ถ้าใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไปนานเกิน {COVER_FACE_MS / 1000} วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
+                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไป หรือ (ไม่ใช้กล้อง) หมดเวลาคำละ {Q_TIME_MS / 1000} วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
                 : <>ช่วงทดลอง (ถึง 15 พ.ย.): ระบบ <b>บันทึก</b> การออกจากหน้าและการบังใบหน้าให้ครูเห็น (ยังไม่หักคะแนน)</>}
             </li>
             <li>ออกจากหน้าครบ {GUARD_FLAG_AT} ครั้ง ครูจะเห็นเครื่องหมาย 🚩</li>
@@ -1127,13 +1141,14 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             saveCamChoice(email, on);
           }}
           camRule="ใช้กล้องยืนยันว่าทำเอง"
-          noCamRule="ใช้ระบบกันสลับหน้าจอ"
+          noCamRule={`จับเวลาคำละ ${Q_TIME_MS / 1000} วินาที`}
           note={gMode === "enforce" ? undefined : "ช่วงทดลองถึง 15 พ.ย.: บันทึกให้ครูเห็นอย่างเดียว"}
           startLabel="เข้าใจแล้ว เริ่มรอบทบทวน"
           onStart={(cm) => {
             setRoundCam(cm);
             if (cm !== "cam") cam.stop();
             cam.resetCounts();
+            timeoutsRef.current = 0;
             setCamNotice(null);
             guard.reset();
             setCheckGate(false);
@@ -1165,6 +1180,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
           </div>
         )}
         {mode === "CHECK" && roundCam === "cam" && <CamBox cam={cam} floating />}
+        {timed && <TimerBar left={timeLeft} limit={qLimit} />}
         {mode === "CHECK" && guard.notice && (
           <div className={`rounded-xl p-3 mb-3 text-sm font-bold flex items-start gap-2 ${gMode === "enforce" ? "bg-orange-100 text-orange-900 border-2 border-orange-300" : "bg-amber-50 text-amber-900 border-2 border-amber-200"}`}>
             <span className="flex-1">{noticeText(guard.notice, gMode, "คำ").replace("คำนี้ถูกข้าม", "คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ")}</span>
@@ -1186,7 +1202,8 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
           <span className="text-[11px] font-black bg-[#FFD700] text-[#003399] px-2 py-1 rounded-full">{KIND_LABEL[it.kind]}</span>
           {it.retry > 0 && <span className="text-[11px] font-black bg-rose-100 text-rose-700 px-2 py-1 rounded-full">🔁 วนกลับมาถามอีกครั้ง</span>}
         </div>
-        <div className="bg-gray-50 rounded-2xl p-4 mb-4" {...(mode === "CHECK" ? noCopyProps : {})}>
+        {mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam) && <CoverShield />}
+        <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam)} {...(mode === "CHECK" ? noCopyProps : {})}>
           {it.kind === "en2th" && (
             <p className="text-center">
               <span className="text-3xl font-black font-serif text-[#003399]">{w.w}</span> <span className="text-gray-400 font-bold">{w.pos}</span>
@@ -1212,7 +1229,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             </>
           )}
         </div>
-        <div className="space-y-2 mb-4" {...(mode === "CHECK" ? noCopyProps : {})}>
+        <div className="space-y-2 mb-4" hidden={mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam)} {...(mode === "CHECK" ? noCopyProps : {})}>
           {it.options.map((o, i) => (
             <Opt
               key={i}
