@@ -48,6 +48,7 @@ import { displayName, roomOf } from "../lib/names";
 import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, thaiDate, type SyncState } from "../lib/sync";
 import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, Q_TIME_MS, qTimeLimit, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
 import { CamBox, CamChooser, CoverShield, isCovered, loadCamChoice, saveCamChoice, TimerBar, useCameraGuard } from "./CamGuard";
+import { liveEnd, liveEvent, liveLeaves, liveQuit, liveStart, liveStep } from "../lib/live";
 
 // ───────── ตัวช่วยแสดงผล ─────────
 function Rich({ text, className = "" }: { text: string; className?: string }) {
@@ -449,6 +450,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
     if (gMode !== "enforce" || mode !== "CHECK" || !it || it.wid !== key || it.retry !== 0 || picked !== null) return false;
     checkFirst.current[it.wid] = false;
     voidedRef.current++;
+    liveStep(Object.keys(checkFirst.current).length);
     const w = byId[it.wid];
     setQueue((q) => [...q, makeItem(w, it.kind, words.filter((x) => x.week === w.week), it.retry + 1)]);
     setQi(qi + 1);
@@ -456,8 +458,9 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
     return true;
   };
   const guard = useLeaveGuard(mode === "CHECK" && !checkGate, mode === "CHECK" && !checkGate && curItem && picked === null && curItem.retry === 0 ? curItem.wid : null, skipCheckItem);
-  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 1.5 วินาที → ช่วงหักคะแนนข้ามคำ · ช่วงทดลองเตือน+บันทึก
+  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 0.5 วินาที → ช่วงหักคะแนนข้ามคำ · ช่วงทดลองเตือน+บันทึก
   const cam = useCameraGuard(() => {
+    liveEvent("face");
     const skipped = curItem ? skipCheckItem(curItem.wid) : false;
     setCamNotice(
       gMode === "enforce"
@@ -475,6 +478,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
   const timeLeft = useQuestionTimer(timed, curItem ? `${qi}:${curItem.wid}` : null, qLimit, () => {
     if (!curItem) return;
     timeoutsRef.current++;
+    liveEvent("time");
     const skipped = gMode === "enforce" ? skipCheckItem(curItem.wid) : false;
     setCamNotice(
       skipped
@@ -489,6 +493,13 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
   useEffect(() => {
     if (mode !== "CHECK") camStop();
   }, [camStop, mode]);
+  // หน้าติดตามสดของครู: ออกจากหน้ากี่ครั้ง · ออกจากรอบกลางคัน
+  useEffect(() => {
+    if (mode === "CHECK" && guard.leaves > 0) liveLeaves(guard.leaves);
+  }, [mode, guard.leaves]);
+  useEffect(() => {
+    if (mode !== "CHECK") liveQuit();
+  }, [mode]);
 
   // ── เริ่มชุดเรียนใหม่ ──
   const startWord = (i: number) => {
@@ -597,6 +608,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
         const left = gMode === "enforce" && guard.wasLeft(it.wid);
         if (left && ok) voidedRef.current++;
         checkFirst.current[it.wid] = ok && !left;
+        liveStep(Object.keys(checkFirst.current).length);
       }
       if (!ok) setQueue((q) => [...q, makeItem(w, it.kind, words.filter((x) => x.week === w.week), it.retry + 1)]);
     } else if (mode === "REVIEW") {
@@ -654,6 +666,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
       const k = checkSetNo;
       const first = checkFirst.current;
       const score = Object.values(first).filter(Boolean).length;
+      liveEnd(score);
       let p = passSet(progRef.current, words, k, today, { score });
       // แนบผลการเฝ้าดู (ออกจากหน้า / เวลาที่หายไป) ไว้กับชุดที่ผ่าน ให้ครูเห็น
       const g = guard.stats(voidedRef.current, gMode);
@@ -1152,6 +1165,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             setCamNotice(null);
             guard.reset();
             setCheckGate(false);
+            liveStart(email, { room: myRoom, a: "v300", c: "v300", l: String(checkSetNo), t: `📚 ชุดที่ ${checkSetNo}`, tot: queue.length, cm });
             scrollTop();
           }}
         />

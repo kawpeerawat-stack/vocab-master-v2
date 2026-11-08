@@ -144,7 +144,7 @@ export const fmtAway = (ms?: number) => (!ms ? "0 วิ" : ms < 60000 ? `${Math
 export type CamMode = "cam" | "nocam" | "camfail";
 export const CAM_PASS_RATIO = 0.8;
 export function passNeed(total: number, o: { mode: GuardMode; guarded: boolean; cm?: CamMode; passMin?: number }): number {
-  // 8 พ.ย.: ครูเลือกให้เกณฑ์เท่ากันทั้งสองแบบ (80%) — ไม่ใช้กล้องพิสูจน์ด้วยการจับเวลาต่อข้อ + นั่งแถวหลัง + สุ่มตรวจ
+  // 8 พ.ย.: ครูเลือกให้เกณฑ์เท่ากันทั้งสองแบบ (80%) — ไม่ใช้กล้องพิสูจน์ด้วยการจับเวลาต่อข้อ + ครูดูหน้าติดตามสด (นั่งที่เดิม) + สุ่มตรวจ
   if (o.mode === "enforce" && o.guarded) return Math.ceil(total * CAM_PASS_RATIO - 1e-9);
   return Math.min(total, o.passMin ?? total);
 }

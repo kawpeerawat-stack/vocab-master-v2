@@ -31,6 +31,8 @@ import {
 import { GRADES, ROSTER, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
 import VocabAdmin from "./_vocab/VocabAdmin";
+import { LivePanel, type LiveEntry } from "./_parts/LivePanel";
+import type { LiveDoc } from "../lib/live";
 import { GuardMark, LegacyPanel, SpotCheck, UnlockButton, guardEvents, guardTip, isFlagged, pickSpot, type SpotCand } from "./_parts/AdminTools";
 
 // ── สิทธิ์เข้าหน้า /admin (เหมือนเดิม) ──
@@ -56,6 +58,7 @@ type StudentDoc = {
   v300?: VProgress;
   v300At?: number;
   unlock?: Record<string, number>; // ครูเปิดบท/ชุดล่วงหน้า (รายคน)
+  live?: LiveDoc; // กำลังทำรอบเข้าสมุดคะแนนอยู่ตอนนี้ (หน้าติดตามสด)
 } & Record<string, unknown>;
 
 type Row = {
@@ -174,6 +177,20 @@ export default function AdminDashboard() {
     setLive(false);
     setLiveKey((k) => k + 1);
   }, []);
+
+  // ── 🔴 กำลังทำอยู่ตอนนี้ (ตามระดับชั้น/ห้องที่เลือก) ──
+  const liveEntries: LiveEntry[] = useMemo(() => {
+    const out: LiveEntry[] = [];
+    for (const s of students) {
+      if (!s.live || typeof s.live.at !== "number") continue;
+      const hit = matchRoster(s.name);
+      const room = hit?.room ?? s.live.room ?? roomOf(s.name) ?? null;
+      if (!inGrade(room, grade)) continue;
+      if (roomFilter !== "ALL" && room !== roomFilter) continue;
+      out.push({ id: s.id, name: hit?.name ?? s.name ?? s.email ?? s.id, no: hit?.no ?? extractNo(s.name) ?? null, room, live: s.live });
+    }
+    return out;
+  }, [students, grade, roomFilter]);
 
   // ── รวมข้อมูลเป็นแถวตามรายชื่อทางการ ──
   const rows: Row[] = useMemo(() => {
@@ -489,6 +506,7 @@ export default function AdminDashboard() {
         </div>
 
         {error && <p className="bg-rose-50 text-rose-700 font-bold rounded-xl p-3 mb-4">{error}</p>}
+        <LivePanel entries={liveEntries} />
         <LegacyPanel students={students} />
         {(area === "vocab300" ? !v300 : !course) && <p className="text-center text-[#003399] font-bold animate-pulse py-10">กำลังโหลดข้อมูล...</p>}
 

@@ -29,6 +29,7 @@ import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, t
 import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, passNeed, qTimeLimit, Q_TIME_MS, Q_TIME_LONG_EXTRA, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
 import { CamBox, CamChooser, CoverShield, isCovered, loadCamChoice, saveCamChoice, TimerBar, useCameraGuard } from "./CamGuard";
 import { roomOf } from "../lib/names";
+import { liveEnd, liveEvent, liveLeaves, liveQuit, liveStart, liveStep } from "../lib/live";
 
 type View = "LIST" | "LESSON" | "GATE" | "QUIZ" | "RESULT";
 type QuizItem = { q: CourseQuestion; order: number[] }; // order[i] = index ตัวเลือกเดิมที่แสดงในช่อง i
@@ -201,6 +202,7 @@ export default function CourseRoom({
     qTimes.current.push(Math.round((nowMs() - qStart.current) / 1000));
     const all: Answer[] = [...answers, { qid: key, chosen: -1, correct: false, voided: true, skipped: true, why }];
     setAnswers(all);
+    liveStep(all.length);
     if (idx + 1 >= items.length) {
       finishRef.current(all);
     } else {
@@ -212,8 +214,9 @@ export default function CourseRoom({
     return true;
   };
   const guard = useLeaveGuard(view === "QUIZ" && guarded, view === "QUIZ" && current && !answered ? current.q.id : null, skipCurrent);
-  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 1.5 วินาที → ช่วงหักคะแนนข้ามข้อ · ช่วงทดลองเตือน+บันทึก
+  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 0.5 วินาที → ช่วงหักคะแนนข้ามข้อ · ช่วงทดลองเตือน+บันทึก
   const cam = useCameraGuard(() => {
+    if (guarded) liveEvent("face");
     const skipped = current ? skipCurrent(current.q.id, "face") : false;
     setCamNotice(
       mode === "enforce"
@@ -231,6 +234,7 @@ export default function CourseRoom({
   const timeLeft = useQuestionTimer(timed, current ? `${idx}:${current.q.id}` : null, qLimit, () => {
     if (!current) return;
     timeoutsRef.current++;
+    liveEvent("time");
     const skipped = mode === "enforce" ? skipCurrent(current.q.id, "time") : false;
     setCamNotice(skipped ? `⏱ หมดเวลา ${Math.round(qLimit / 1000)} วินาที — ข้อที่แล้วถูกข้าม (ไม่ได้คะแนน)` : `⏱ หมดเวลา ${Math.round(qLimit / 1000)} วินาที — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่ข้ามข้อ)`);
   });
@@ -241,6 +245,13 @@ export default function CourseRoom({
   useEffect(() => {
     if (view !== "QUIZ" && view !== "GATE") camStop();
   }, [camStop, view]);
+  // หน้าติดตามสดของครู: ออกจากหน้ากี่ครั้ง · ออกจากรอบกลางคัน
+  useEffect(() => {
+    if (guarded && guard.leaves > 0) liveLeaves(guard.leaves);
+  }, [guarded, guard.leaves]);
+  useEffect(() => {
+    if (view !== "QUIZ" && view !== "RESULT") liveQuit();
+  }, [view]);
 
   // รอบแรกของบท (เข้าสมุดคะแนน) → หน้ากติกาก่อน
   const beginQuiz = () => {
@@ -274,6 +285,10 @@ export default function CourseRoom({
     setSaveState("idle");
     setView("QUIZ");
     startedAt.current = nowMs();
+    if (g) {
+      const n = lessons.findIndex((x) => x.id === lesson.id) + 1;
+      liveStart(email, { room, a: "course", c: courseId, l: lesson.id, t: `${L}ที่ ${lesson.hour || n}`, tot: qs.length, cm });
+    }
     scrollTop();
   };
 
@@ -284,6 +299,7 @@ export default function CourseRoom({
     if (guarded) qTimes.current.push(Math.round((nowMs() - qStart.current) / 1000));
     setSelected(slot);
     setAnswers((prev) => [...prev, { qid: current.q.id, chosen: original, correct: original === current.q.answer, ...(voided ? { voided: true } : {}) }]);
+    if (guarded) liveStep(answers.length + 1);
   };
 
   const finish = async (all: Answer[]) => {
@@ -294,6 +310,7 @@ export default function CourseRoom({
     setTriedNow((t) => ({ ...t, [lesson.id]: true }));
     setSaveState("saving");
     const score = scoreOf(all);
+    if (guarded) liveEnd(score);
     const ms = startedAt.current ? nowMs() - startedAt.current : undefined;
     const { lesson: lp, cloudOk, issue } = await saveLessonAttempt({
       courseId,
@@ -625,7 +642,7 @@ export default function CourseRoom({
                 ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไป หรือ (ไม่ใช้กล้อง) หมดเวลาข้อละ {Q_TIME_MS / 1000} วินาที ระหว่างข้อไหน <b className="text-rose-600">ระบบข้ามข้อนั้นทันที ไม่ได้คะแนน</b></>
                 : <>ช่วงทดลอง (ถึง 15 พ.ย.): ระบบ <b>บันทึก</b> การออกจากหน้า การบังใบหน้า และการหมดเวลาให้ครูเห็น (ยังไม่หักคะแนน)</>}
             </li>
-            <li>ใช้กล้อง: <b>ห้ามเอามือหรือสิ่งของขึ้นใกล้หน้า</b> (เกาจมูก ขยี้ตา หาว ก็นับ) · ตั้งมือถือให้กล้องเห็นหน้า ไม่วางราบ · ไม่ใช้กล้อง: นั่งแถวหลังตามที่ครูจัด จับเวลาข้อละ {Q_TIME_MS / 1000} วินาที (ข้อยาว {(Q_TIME_MS + Q_TIME_LONG_EXTRA) / 1000})</li>
+            <li>ใช้กล้อง: <b>ห้ามเอามือหรือสิ่งของขึ้นใกล้หน้า</b> (เกาจมูก ขยี้ตา หาว ก็นับ) · ตั้งมือถือให้กล้องเห็นหน้า ไม่วางราบ · ไม่ใช้กล้อง: นั่งที่เดิม ครูดูจากหน้าติดตามสด · จับเวลาข้อละ {Q_TIME_MS / 1000} วินาที (ข้อยาว {(Q_TIME_MS + Q_TIME_LONG_EXTRA) / 1000})</li>
             <li>ออกจากหน้าครบ {GUARD_FLAG_AT} ครั้ง ครูจะเห็นเครื่องหมาย 🚩 และอาจให้ทำต่อหน้าครู</li>
           </ol>
         </div>
