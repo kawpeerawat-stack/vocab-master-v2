@@ -15,7 +15,7 @@ import { GUARD_FLAG_AT, fmtAway } from "../../lib/guard";
 //   gl = ออกจากหน้า/หน้าต่างบัง · gc = มีอะไรบังใบหน้า (กล้อง) · gp = พบมือถือในกล้อง · gpd = ตัวตรวจมือถือทำงานไหม · cm = ใช้กล้องหรือไม่ · pm = ผ่านด้วยรอบแบบไหน
 export interface GuardInfo {
   gl?: number; ga?: number; gb?: number; gv?: number; gm?: "log" | "enforce";
-  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; gt?: number; gp?: number; gpd?: string; pm?: "cam" | "nocam" | "camfail";
+  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; gt?: number; gp?: number; gpf?: number; gpd?: string; pm?: "cam" | "nocam" | "camfail";
 }
 export const CM_TH: Record<string, string> = { cam: "📷 ใช้กล้อง", nocam: "🚫 ไม่ใช้กล้อง", camfail: "⚠️ เลือกกล้องแต่กล้องใช้ไม่ได้" };
 export const guardEvents = (g?: GuardInfo | null) => (g?.gl ?? 0) + (g?.gc ?? 0) + (g?.gp ?? 0);
@@ -25,7 +25,7 @@ export function guardTip(g?: GuardInfo | null): string {
   const parts = [`ออกจากหน้า ${g.gl ?? 0} ครั้ง (รวม ${fmtAway(g.ga)})`];
   if (g.cm) parts.push(CM_TH[g.cm]);
   if (g.cm === "cam") parts.push(`มีอะไรบังใบหน้า ${g.gc ?? 0} ครั้ง${g.gca ? ` (รวม ${fmtAway(g.gca)})` : ""}`);
-  if (g.cm === "cam" && g.gpd !== undefined) parts.push(g.gpd === "ready" ? `พบมือถือในกล้อง ${g.gp ?? 0} ครั้ง` : `ตรวจมือถือไม่ได้ (${g.gpd === "slow" ? "เครื่องช้า" : g.gpd === "loading" ? "ยังโหลดไม่เสร็จ" : "เครื่องไม่รองรับ"})`);
+  if (g.cm === "cam" && g.gpd !== undefined) parts.push(g.gpd === "ready" ? `พบมือถือในกล้อง ${g.gp ?? 0} ครั้ง${g.gpf ? ` · มือถือไกล ๆ ${g.gpf} ครั้ง (ไม่ข้ามข้อ)` : ""}` : `ตรวจมือถือไม่ได้ (${g.gpd === "slow" ? "เครื่องช้า" : g.gpd === "loading" ? "ยังโหลดไม่เสร็จ" : "เครื่องไม่รองรับ"})`);
   if (g.cm && g.cm !== "cam") parts.push(`หมดเวลา ${g.gt ?? 0} ข้อ`);
   if (g.gb) parts.push(`เสียโฟกัสสั้น ๆ ${g.gb} ครั้ง`);
   if (g.gm === "enforce") parts.push(`ถูกข้าม/ไม่นับ ${g.gv ?? 0} ข้อ`);
