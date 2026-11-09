@@ -1,0 +1,2 @@
+TensorFlow.js 4.22.0 (tf.es2017.min.js จากแพ็กเกจ npm @tensorflow/tfjs) — Apache License 2.0 · Copyright Google LLC
+ใช้รันตัวตรวจหามือถือในกล้อง (app/_components/CamGuard.tsx) · ประมวลผลในเครื่องนักเรียนเท่านั้น

@@ -1,0 +1,3 @@
+CenterNet (MobileNetV3) ตรวจจับวัตถุ 80 ประเภทของ COCO — ใช้เฉพาะ "cell phone" (ลำดับ 67)
+ไฟล์จากแพ็กเกจ npm @vladmandic/human-models 3.0.4 (MIT License · ดู LICENSE-human.txt) · ต้นฉบับ github.com/610265158/mobilenetv3_centernet
+ประมวลผลในเครื่องนักเรียนเท่านั้น ไม่ส่งภาพออกไป

@@ -6,6 +6,9 @@
 //   ชั้น 2: บริเวณ "จมูกขึ้นไป" (ตา–หน้าผาก) ต่างจากตอนเทียบหน้าก่อนเริ่มมาก
 //           → จับกรณีเอียงมือถือบังช่วงตา ทั้งที่กล้องยังเห็นปาก/คาง
 //   บังต่อเนื่อง COVER_FACE_MS → นับ 1 ครั้ง (onCover) — หน้าทำข้อสอบเป็นคนตัดสินว่าจะข้ามข้อหรือไม่
+//   ชั้น 3 (9 พ.ย.): ตรวจหา "มือถือ" ในภาพกล้อง (CenterNet COCO · TensorFlow.js · ไฟล์อยู่ในเว็บเรา /tfjs /models)
+//           เห็นมือถือ PHONE_FRAMES ภาพติดกัน (~0.2–0.5 วิ ตามความเร็วเครื่อง) → นับ 1 ครั้ง (onCover kind = "phone")
+//           กรองมือถือเล็ก ๆ ไกล ๆ (เพื่อนด้านหลัง) ด้วยขนาดกรอบขั้นต่ำ PHONE_MIN_AREA · เครื่องช้ามาก → ปิดชั้นนี้ ใช้ชั้น 1–2 ต่อ
 //   ประมวลผลในเครื่องเท่านั้น · ไม่เก็บ ไม่ส่งภาพ · ไม่ใช้ไมโครโฟน · ปิดกล้องเมื่อเลิกใช้
 // ─────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,6 +16,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const COVER_FACE_MS = 500; // บังต่อเนื่องนานเท่านี้ (~5 ภาพ) = นับ 1 ครั้ง — กรองการกะพริบตา/ขยับหัว (8 พ.ย. ครูปรับจาก 0.3 เป็น 0.5 วินาที)
 export const UPPER_CORR_MIN = 0.3; // ความคล้ายของบริเวณตา–หน้าผากกับตอนเทียบหน้า ต่ำกว่านี้ = มีอะไรบัง
 const BASE = "/mediapipe/face_detection";
+// ── ชั้น 3: ตรวจหามือถือ ──
+export const PHONE_FRAMES = 2;        // เห็นมือถือกี่ภาพติดกันจึงนับ (ครูเลือก 9 พ.ย.)
+export const PHONE_MIN_SCORE = 0.35;  // ความมั่นใจขั้นต่ำของตัวตรวจ
+export const PHONE_MIN_AREA = 0.03;   // กรอบมือถือต้องใหญ่อย่างน้อย 3% ของภาพ (มือถือที่ยกมาถ่ายจออยู่ใกล้กล้อง · มือถือเพื่อนด้านหลังเล็กกว่านี้)
+const PHONE_CLEAR = 2;                // ไม่เห็นมือถือกี่ภาพติดกัน = เก็บแล้ว
+const PHONE_GAP_MS = 120;             // เว้นระหว่างภาพ (ไม่ให้เครื่องร้อน)
+const PHONE_SLOW_MS = 1500;           // เฉลี่ยช้ากว่านี้ต่อภาพ = เครื่องช้าเกินไป → ปิดชั้นนี้
+const TF_SRC = "/tfjs/tf.min.js";
+const PHONE_MODEL = "/models/centernet/centernet.json";
+const PHONE_IN = 512;
+const COCO_CELL_PHONE = 67;           // ลำดับ "cell phone" ใน COCO (เริ่มที่ 0)
+export type PhoneState = "off" | "loading" | "ready" | "slow" | "error";
+export type CoverKind = "face" | "phone";
 const TW = 24, TH = 12; // ขนาดภาพย่อบริเวณตา–หน้าผาก (ใช้เทียบเท่านั้น ไม่เก็บ)
 
 export type CamStatus = "off" | "loading" | "calib" | "ready" | "denied" | "error";
@@ -25,14 +41,28 @@ type FaceDet = {
   send: (i: { image: HTMLVideoElement }) => Promise<void>;
   close?: () => Promise<void>;
 };
+// TensorFlow.js (เฉพาะส่วนที่ใช้)
+type TfTensor = { toFloat: () => TfTensor; expandDims: (a: number) => TfTensor; data: () => Promise<Float32Array>; dispose: () => void };
+type TfModel = { execute: (x: TfTensor, out: string) => TfTensor };
+type TfLib = {
+  setBackend: (b: string) => Promise<boolean>;
+  ready: () => Promise<void>;
+  getBackend: () => string;
+  tidy: <T>(fn: () => T) => T;
+  zeros: (shape: number[]) => TfTensor;
+  loadGraphModel: (url: string) => Promise<TfModel>;
+  browser: { fromPixels: (v: HTMLVideoElement) => TfTensor };
+  image: { resizeBilinear: (x: TfTensor, size: [number, number]) => TfTensor };
+};
 declare global {
   interface Window {
     FaceDetection?: new (o: { locateFile: (f: string) => string }) => FaceDet;
+    tf?: TfLib;
   }
 }
-function loadScript(src: string): Promise<void> {
+function loadScript(src: string, loaded: () => boolean = () => !!window.FaceDetection): Promise<void> {
   return new Promise((res, rej) => {
-    if (window.FaceDetection) return res();
+    if (loaded()) return res();
     const old = document.querySelector(`script[src="${src}"]`);
     const s = (old as HTMLScriptElement) || document.createElement("script");
     s.addEventListener("load", () => res());
@@ -84,11 +114,49 @@ const corr = (a: Float32Array, b: Float32Array) => {
   return s / a.length;
 };
 
-export interface CamCounts { covers: number; coverMs: number }
+// โหลดตัวตรวจมือถือครั้งเดียวต่อหน้า (ไฟล์ ~5 MB · เบราว์เซอร์จำไว้ใช้ครั้งต่อไป)
+let phoneModelP: Promise<{ tf: TfLib; model: TfModel }> | null = null;
+function loadPhoneModel() {
+  if (!phoneModelP) {
+    phoneModelP = (async () => {
+      await loadScript(TF_SRC, () => !!window.tf);
+      const tf = window.tf!;
+      try {
+        await tf.setBackend("webgl");
+      } catch {
+        /* ใช้ตัวที่มี */
+      }
+      await tf.ready();
+      const model = await tf.loadGraphModel(PHONE_MODEL);
+      // อุ่นเครื่อง (ภาพแรกช้าที่สุด)
+      const w = tf.tidy(() => model.execute(tf.zeros([1, PHONE_IN, PHONE_IN, 3]), "tower_0/detections"));
+      await w.data();
+      w.dispose();
+      return { tf, model };
+    })();
+    phoneModelP.catch(() => {
+      phoneModelP = null; // ครั้งหน้าลองใหม่
+    });
+  }
+  return phoneModelP;
+}
+// ผลจากตัวตรวจ: แถวละ [x1, y1, x2, y2, score, class] (พิกัด 0–512) → พบมือถือขนาดใหญ่พอหรือไม่
+function phoneIn(rows: Float32Array): boolean {
+  for (let i = 0; i + 5 < rows.length; i += 6) {
+    if (Math.round(rows[i + 5]) !== COCO_CELL_PHONE || rows[i + 4] < PHONE_MIN_SCORE) continue;
+    const area = (Math.max(0, rows[i + 2] - rows[i]) * Math.max(0, rows[i + 3] - rows[i + 1])) / (PHONE_IN * PHONE_IN);
+    if (area >= PHONE_MIN_AREA) return true;
+  }
+  return false;
+}
+
+export interface CamCounts { covers: number; coverMs: number; phones: number; phoneState: PhoneState }
 
 // active = เปิดกล้องอยู่ · armed = กำลังทำข้อ (นับการบัง) · onCover คืน true ถ้าหน้าจอข้ามข้อไปแล้ว
-export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
+export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolean | void) {
   const [status, setStatus] = useState<CamStatus>("off");
+  const [phoneState, setPhoneState] = useState<PhoneState>("off");
+  const [phone, setPhone] = useState(false); // เห็นมือถือในภาพอยู่ตอนนี้
   const [visible, setVisible] = useState(false);
   const [missMs, setMissMs] = useState(0);
   const [calibrated, setCalibrated] = useState(false);
@@ -100,7 +168,8 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
   const baseRef = useRef<Float32Array | null>(null);
   const baseFlat = useRef(false); // ตอนเทียบหน้าภาพเรียบเกินไป (มืด/แสงจ้า) → ไม่ใช้ชั้นที่ 2
   const calibBuf = useRef<Float32Array[]>([]);
-  const st = useRef({ armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false });
+  const st = useRef({ armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: 0, phones: 0, phoneState: "off" as PhoneState });
+  const phoneRun = useRef(0); // รอบการทำงานของตัวตรวจมือถือ (เปลี่ยนเลข = หยุดรอบเก่า)
   // หน้าจอเปลี่ยน (กติกา → ทำข้อ) แล้วกล่องวิดีโอถูกสร้างใหม่ → ต่อภาพกล้องเข้าไปใหม่
   const setVideo = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el;
@@ -117,6 +186,8 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
   const stop = useCallback(() => {
     if (loopRef.current) cancelAnimationFrame(loopRef.current);
     loopRef.current = null;
+    phoneRun.current++;
+    setPhone(false);
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -124,6 +195,27 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
     detRef.current = null;
     st.current.armed = false;
     setStatus("off");
+    setPhoneState("off");
+  }, []);
+
+  // ตัดสินรวมทั้งใบหน้าและมือถือ: 1 ช่วงที่บัง/มีมือถือ = นับครั้งเดียว (ข้ามข้อเดียว)
+  //   ช่วงจบเมื่อเห็นหน้าอีกครั้ง และไม่เห็นมือถือแล้ว
+  const judge = useCallback((t: number) => {
+    const s = st.current;
+    const phoneNow = s.phoneHits >= PHONE_FRAMES;
+    const faceMiss = s.faceOk ? 0 : t - s.missStart;
+    if (s.faceOk && s.phoneHits === 0 && s.phoneMiss >= PHONE_CLEAR) {
+      s.fired = false;
+      return;
+    }
+    if (!s.armed || s.fired) return;
+    const kind: CoverKind | null = phoneNow ? "phone" : faceMiss >= COVER_FACE_MS ? "face" : null;
+    if (!kind) return;
+    s.fired = true;
+    if (kind === "phone") s.phones++;
+    else s.covers++;
+    onCoverRef.current?.(kind === "face" ? faceMiss : 0, kind);
+    // ระหว่างที่ยังบัง/ยังเห็นมือถือ หน้าทำข้อจะซ่อนโจทย์ไว้ (ดู CoverShield) จึงถ่ายโจทย์ข้อถัดไปไม่ได้
   }, []);
   useEffect(() => stop, [stop]);
 
@@ -165,22 +257,78 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
       if (s.fired && s.missStart) s.coverMs += t - s.missStart; // จบช่วงที่ถูกบัง
       s.lastSeen = t;
       s.missStart = 0;
-      s.fired = false;
     } else if (!s.missStart) {
       s.missStart = t;
     }
+    s.faceOk = ok;
     setVisible(ok);
-    const miss = ok ? 0 : t - s.missStart;
-    setMissMs(miss);
-    if (s.armed && !ok && !s.fired && miss >= COVER_FACE_MS) {
-      s.fired = true;
-      s.covers++;
-      const skipped = onCoverRef.current?.(miss);
-      void skipped;
-      // บังต่อเนื่อง = นับครั้งเดียว (ข้ามข้อเดียว) · ต้องเห็นหน้าอีกครั้งจึงนับครั้งใหม่
-      // ระหว่างที่ยังบังอยู่ หน้าทำข้อจะซ่อนโจทย์ไว้ (ดู CoverShield) จึงถ่ายโจทย์ข้อถัดไปไม่ได้
+    setMissMs(ok ? 0 : t - s.missStart);
+    judge(t);
+  }, [judge]);
+
+  // ชั้น 3: วนตรวจหามือถือ (ทีละภาพ · ไม่ซ้อนกัน)
+  const startPhone = useCallback(async () => {
+    const run = ++phoneRun.current;
+    const s = st.current;
+    s.phoneHits = 0;
+    s.phoneMiss = PHONE_CLEAR;
+    const set = (p: PhoneState) => {
+      s.phoneState = p;
+      setPhoneState(p);
+    };
+    set("loading");
+    let m: { tf: TfLib; model: TfModel };
+    try {
+      m = await loadPhoneModel();
+    } catch (e) {
+      console.error("phone detector failed:", e);
+      if (run === phoneRun.current) set("error");
+      return;
     }
-  }, []);
+    if (run !== phoneRun.current) return;
+    set("ready");
+    const times: number[] = [];
+    while (run === phoneRun.current) {
+      const v = videoRef.current;
+      if (!v || v.readyState < 2 || !v.videoWidth) {
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
+      const t0 = now();
+      let hit = false;
+      try {
+        const out = m.tf.tidy(() => m.model.execute(m.tf.image.resizeBilinear(m.tf.browser.fromPixels(v).toFloat().expandDims(0), [PHONE_IN, PHONE_IN]), "tower_0/detections"));
+        const rows = await out.data();
+        out.dispose();
+        hit = phoneIn(rows);
+      } catch (e) {
+        console.error("phone frame failed:", e);
+        set("error");
+        setPhone(false);
+        return;
+      }
+      if (run !== phoneRun.current) return;
+      const dt = now() - t0;
+      times.push(dt);
+      if (times.length === 4 && times.reduce((a, b) => a + b, 0) / 4 > PHONE_SLOW_MS) {
+        set("slow"); // เครื่องช้าเกินไป → ใช้แค่ชั้น 1–2
+        setPhone(false);
+        s.phoneHits = 0;
+        s.phoneMiss = PHONE_CLEAR;
+        return;
+      }
+      if (hit) {
+        s.phoneHits++;
+        s.phoneMiss = 0;
+      } else {
+        s.phoneMiss++;
+        if (s.phoneMiss >= PHONE_CLEAR) s.phoneHits = 0;
+      }
+      setPhone(s.phoneHits >= PHONE_FRAMES);
+      judge(now());
+      await new Promise((r) => setTimeout(r, PHONE_GAP_MS));
+    }
+  }, [judge]);
 
   // เปิดกล้อง + ตัวตรวจจับ → คืน false ถ้าใช้ไม่ได้ (ไม่อนุญาต / เครื่องไม่รองรับ)
   const start = useCallback(async (): Promise<boolean> => {
@@ -190,7 +338,7 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
     baseRef.current = null;
     baseFlat.current = false;
     calibBuf.current = [];
-    st.current = { armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false };
+    st.current = { armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: PHONE_CLEAR, phones: 0, phoneState: "off" };
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera api");
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } }, audio: false });
@@ -214,6 +362,7 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
       if (det.initialize) await det.initialize();
       detRef.current = det;
       setStatus("calib");
+      void startPhone(); // โหลดตัวตรวจมือถือไปพร้อมกับเทียบหน้า
       let busy = false, lastSend = 0;
       const tick = () => {
         loopRef.current = requestAnimationFrame(tick);
@@ -239,38 +388,41 @@ export function useCameraGuard(onCover?: (ms: number) => boolean | void) {
       setStatus("error");
       return false;
     }
-  }, [onResults, stop]);
+  }, [onResults, stop, startPhone]);
 
   // เริ่ม/หยุดนับการบัง (ระหว่างทำข้อ)
   const arm = useCallback((on: boolean) => {
     st.current.armed = on;
   }, []);
-  const counts = useCallback((): CamCounts => ({ covers: st.current.covers, coverMs: st.current.coverMs }), []);
+  const counts = useCallback((): CamCounts => ({ covers: st.current.covers, coverMs: st.current.coverMs, phones: st.current.phones, phoneState: st.current.phoneState }), []);
   const resetCounts = useCallback(() => {
     st.current.covers = 0;
     st.current.coverMs = 0;
+    st.current.phones = 0;
   }, []);
-  return { status, visible, missMs, calibrated, setVideo, start, stop, arm, counts, resetCounts };
+  return { status, visible, missMs, calibrated, phone, phoneState, setVideo, start, stop, arm, counts, resetCounts };
 }
 
 export type CamGuard = ReturnType<typeof useCameraGuard>;
 
 // กล่องภาพกล้อง (แสดงให้นักเรียนเห็นตัวเอง) — floating = มุมขวาล่างระหว่างทำข้อ
 export function CamBox({ cam, floating }: { cam: CamGuard; floating?: boolean }) {
-  return <CamView status={cam.status} visible={cam.visible} missMs={cam.missMs} setVideo={cam.setVideo} floating={floating} />;
+  return <CamView status={cam.status} visible={cam.visible} missMs={cam.missMs} phone={cam.phone} setVideo={cam.setVideo} floating={floating} />;
 }
-function CamView({ status, visible, missMs, setVideo, floating }: { status: CamStatus; visible: boolean; missMs: number; setVideo: (el: HTMLVideoElement | null) => void; floating?: boolean }) {
+function CamView({ status, visible, missMs, phone, setVideo, floating }: { status: CamStatus; visible: boolean; missMs: number; phone: boolean; setVideo: (el: HTMLVideoElement | null) => void; floating?: boolean }) {
   const ready = status === "ready" || status === "calib";
-  const color = !ready ? "#9ca3af" : visible ? "#10b981" : "#f43f5e";
+  const color = !ready ? "#9ca3af" : visible && !phone ? "#10b981" : "#f43f5e";
   return (
     <div className={floating ? "fixed bottom-4 right-4 z-30 w-24" : "w-full max-w-[220px] mx-auto"}>
       <div className="relative rounded-2xl overflow-hidden border-4 bg-black" style={{ borderColor: color }}>
         <video ref={setVideo} playsInline muted className="w-full block" style={{ transform: "scaleX(-1)" }} />
       </div>
-      <p className="text-[10px] font-bold text-center mt-1 bg-white/90 rounded" data-cam={visible ? "face" : "noface"}>
+      <p className="text-[10px] font-bold text-center mt-1 bg-white/90 rounded" data-cam={phone ? "phone" : visible ? "face" : "noface"}>
         {status === "loading" ? (
           <span className="text-gray-500">⏳ กำลังเปิดกล้อง…</span>
-        ) : !ready ? null : visible ? (
+        ) : !ready ? null : phone ? (
+          <span className="text-rose-600">● พบมือถือในกล้อง</span>
+        ) : visible ? (
           <span className="text-emerald-700">● เห็นใบหน้า</span>
         ) : (
           <span className="text-rose-600">● มีอะไรบังหน้า {(missMs / 1000).toFixed(1)} วิ</span>
@@ -343,7 +495,7 @@ export function CamChooser({
       </div>
       {note && <p className="text-[11px] font-bold text-amber-800 bg-amber-50 rounded-xl px-3 py-2">{note}</p>}
       <p className="text-[11px] text-gray-500 leading-relaxed">
-        🔒 กล้องใช้ดูว่า “ยังเห็นใบหน้า (จมูกขึ้นไป)” อยู่หรือไม่เท่านั้น — ประมวลผลในเครื่องนี้ <b>ไม่บันทึก ไม่ส่งภาพ ไม่ใช้ไมโครโฟน</b> · ครูเห็นแค่จำนวนครั้งที่มีอะไรบังหน้า · ปิดกล้องทันทีเมื่อทำจบ
+        🔒 กล้องใช้ดูว่า “ยังเห็นใบหน้า (จมูกขึ้นไป)” และ “มีมือถือเครื่องอื่นในภาพ” หรือไม่เท่านั้น — ประมวลผลในเครื่องนี้ <b>ไม่บันทึก ไม่ส่งภาพ ไม่ใช้ไมโครโฟน</b> · ครูเห็นแค่จำนวนครั้ง · ปิดกล้องทันทีเมื่อทำจบ
       </p>
       {want ? (
         <div className="space-y-2">
@@ -355,7 +507,9 @@ export function CamChooser({
           )}
           {st === "loading" && <p className="text-center text-sm font-bold text-gray-500">⏳ กำลังเปิดกล้อง (ครั้งแรกอาจใช้ 5–15 วินาที)…</p>}
           {st === "calib" && <p className="text-center text-sm font-bold text-[#003399]">มองหน้าจอให้กล้องเห็นใบหน้าชัด ๆ สักครู่… (เทียบหน้า)</p>}
-          {st === "ready" && (
+          {st === "ready" && cam.phoneState === "loading" && <p className="text-center text-sm font-bold text-[#003399]" data-phone-loading="1">⏳ กำลังโหลดตัวตรวจมือถือ (ครั้งแรกอาจใช้ 10–20 วินาที)…</p>}
+          {st === "ready" && cam.phone && <p className="text-center text-sm font-bold text-rose-700 bg-rose-50 rounded-xl p-2">📱 พบมือถือในกล้อง — เก็บมือถือเครื่องอื่นให้พ้นกล้องก่อนเริ่ม</p>}
+          {st === "ready" && cam.phoneState !== "loading" && (
             <button type="button" onClick={() => onStart("cam")} className="w-full py-4 bg-[#003399] text-[#FFD700] font-black rounded-2xl shadow-xl text-lg">
               ✓ เทียบหน้าแล้ว · {startLabel} →
             </button>
@@ -400,13 +554,18 @@ export function TimerBar({ left, limit }: { left: number; limit: number }) {
 }
 
 // ระหว่างที่มีอะไรบังใบหน้า (ใช้กล้อง) → ซ่อนโจทย์และตัวเลือก จนกว่าจะเห็นหน้าอีกครั้ง
-export const isCovered = (cam: { status: CamStatus; visible: boolean; missMs: number }) => cam.status === "ready" && !cam.visible && cam.missMs >= COVER_FACE_MS;
-export function CoverShield() {
+// และระหว่างที่เห็นมือถือในกล้อง
+export const isCovered = (cam: { status: CamStatus; visible: boolean; missMs: number; phone?: boolean }) =>
+  cam.status === "ready" && (!!cam.phone || (!cam.visible && cam.missMs >= COVER_FACE_MS));
+export function CoverShield({ phone }: { phone?: boolean }) {
   return (
-    <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-6 mb-4 text-center" data-shield="1">
-      <div className="text-4xl mb-1">📷</div>
-      <p className="font-black text-rose-800">มีอะไรบังใบหน้าอยู่</p>
-      <p className="text-sm font-bold text-rose-700 mt-1">เอามือ/สิ่งของออก แล้วมองหน้าจอ — โจทย์จะกลับมาเอง</p>
+    <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-6 mb-4 text-center" data-shield={phone ? "phone" : "face"}>
+      <div className="text-4xl mb-1">{phone ? "📱" : "📷"}</div>
+      <p className="font-black text-rose-800">{phone ? "พบมือถือในกล้อง" : "มีอะไรบังใบหน้าอยู่"}</p>
+      <p className="text-sm font-bold text-rose-700 mt-1">{phone ? "เก็บมือถือเครื่องอื่นให้พ้นกล้อง" : "เอามือ/สิ่งของออก แล้วมองหน้าจอ"} — โจทย์จะกลับมาเอง</p>
     </div>
   );
 }
+// ข้อความแจ้งหลังถูกข้ามเพราะกล้อง
+export const camSkipText = (kind: CoverKind, unit = "ข้อ") =>
+  kind === "phone" ? `📱 พบมือถือในกล้อง — ${unit}ที่แล้วถูกข้าม (ไม่ได้คะแนน)` : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ${unit}ที่แล้วถูกข้าม (ไม่ได้คะแนน)`;

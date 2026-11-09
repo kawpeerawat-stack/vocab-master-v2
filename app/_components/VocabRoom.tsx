@@ -459,15 +459,17 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
   };
   const guard = useLeaveGuard(mode === "CHECK" && !checkGate, mode === "CHECK" && !checkGate && curItem && picked === null && curItem.retry === 0 ? curItem.wid : null, skipCheckItem);
   // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 0.5 วินาที → ช่วงหักคะแนนข้ามคำ · ช่วงทดลองเตือน+บันทึก
-  const cam = useCameraGuard(() => {
-    liveEvent("face");
+  //   พบมือถือในกล้อง 2 ภาพติดกัน (9 พ.ย.) → เหมือนกัน
+  const cam = useCameraGuard((_ms, kind) => {
+    liveEvent(kind);
     const skipped = curItem ? skipCheckItem(curItem.wid) : false;
+    const what = kind === "phone" ? "📱 พบมือถือในกล้อง" : "📷 มีอะไรบังใบหน้า (จมูกขึ้นไป)";
     setCamNotice(
       gMode === "enforce"
         ? skipped
-          ? `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
-          : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป)`
-        : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
+          ? `${what} — คำที่แล้วถูกข้าม และจะวนกลับมาท้ายรอบ`
+          : what
+        : `${what} — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
     );
     return skipped;
   });
@@ -676,7 +678,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
         ...p,
         sets: {
           ...p.sets,
-          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, cm: roundCam, gc: cc.covers, gca: cc.coverMs, gt: timeoutsRef.current },
+          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, cm: roundCam, gc: cc.covers, gca: cc.coverMs, gt: timeoutsRef.current, ...(roundCam === "cam" ? { gp: cc.phones, gpd: cc.phoneState } : {}) },
         },
       };
       p = addDay(p, today, { c: score, x: Object.keys(first).length - score });
@@ -1140,7 +1142,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             <li><b>อยู่ในหน้านี้ตลอด</b> จนผ่านชุด — ห้ามสลับแอป สลับแท็บ กลับหน้าโฮม หรือเรียก Gemini / วงกลมค้นหา · คลุมหรือคัดลอกโจทย์ไม่ได้</li>
             <li>
               {gMode === "enforce"
-                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไป หรือ (ไม่ใช้กล้อง) หมดเวลาคำละ {Q_TIME_MS / 1000} วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
+                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไปหรือมีมือถือเครื่องอื่นในภาพ หรือ (ไม่ใช้กล้อง) หมดเวลาคำละ {Q_TIME_MS / 1000} วินาที ระหว่างคำไหน <b className="text-rose-600">ระบบข้ามคำนั้นทันที ไม่ได้คะแนน</b> (คำนั้นวนกลับมาท้ายรอบ ยังต้องตอบให้ถูกเพื่อผ่านชุด)</>
                 : <>ช่วงทดลอง (ถึง 15 พ.ย.): ระบบ <b>บันทึก</b> การออกจากหน้าและการบังใบหน้าให้ครูเห็น (ยังไม่หักคะแนน)</>}
             </li>
             <li>ออกจากหน้าครบ {GUARD_FLAG_AT} ครั้ง ครูจะเห็นเครื่องหมาย 🚩</li>
@@ -1165,7 +1167,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
             setCamNotice(null);
             guard.reset();
             setCheckGate(false);
-            liveStart(email, { room: myRoom, a: "v300", c: "v300", l: String(checkSetNo), t: `📚 ชุดที่ ${checkSetNo}`, tot: queue.length, cm });
+            liveStart(email, { room: myRoom, a: "v300", c: "v300", l: String(checkSetNo), t: `📚 ชุดที่ ${checkSetNo}`, tot: queue.length, cm, pd: cm === "cam" ? cam.phoneState : undefined });
             scrollTop();
           }}
         />
@@ -1216,7 +1218,7 @@ export default function VocabRoom({ email, name, onExit }: { email: string; name
           <span className="text-[11px] font-black bg-[#FFD700] text-[#003399] px-2 py-1 rounded-full">{KIND_LABEL[it.kind]}</span>
           {it.retry > 0 && <span className="text-[11px] font-black bg-rose-100 text-rose-700 px-2 py-1 rounded-full">🔁 วนกลับมาถามอีกครั้ง</span>}
         </div>
-        {mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam) && <CoverShield />}
+        {mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam) && <CoverShield phone={cam.phone} />}
         <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam)} {...(mode === "CHECK" ? noCopyProps : {})}>
           {it.kind === "en2th" && (
             <p className="text-center">

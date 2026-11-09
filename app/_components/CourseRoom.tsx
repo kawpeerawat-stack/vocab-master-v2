@@ -27,14 +27,14 @@ import {
 } from "../lib/courses";
 import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, thaiShort, type SyncState } from "../lib/sync";
 import { GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, passNeed, qTimeLimit, Q_TIME_MS, Q_TIME_LONG_EXTRA, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
-import { CamBox, CamChooser, CoverShield, isCovered, loadCamChoice, saveCamChoice, TimerBar, useCameraGuard } from "./CamGuard";
+import { CamBox, CamChooser, camSkipText, CoverShield, isCovered, loadCamChoice, saveCamChoice, TimerBar, useCameraGuard } from "./CamGuard";
 import { roomOf } from "../lib/names";
 import { liveEnd, liveEvent, liveLeaves, liveQuit, liveStart, liveStep } from "../lib/live";
 
 type View = "LIST" | "LESSON" | "GATE" | "QUIZ" | "RESULT";
 type QuizItem = { q: CourseQuestion; order: number[] }; // order[i] = index ตัวเลือกเดิมที่แสดงในช่อง i
 // chosen = index เดิม (ก่อนสลับ) · voided = ออกจากหน้าระหว่างข้อนี้ในรอบที่เข้าสมุดคะแนน (ช่วงหักคะแนน) → ไม่นับ
-type Answer = { qid: string; chosen: number; correct: boolean; voided?: boolean; skipped?: boolean; why?: "leave" | "cover" | "face" | "time" }; // skipped = ระบบข้ามข้อนี้ทันทีเพราะออกจากหน้า (chosen = -1)
+type Answer = { qid: string; chosen: number; correct: boolean; voided?: boolean; skipped?: boolean; why?: "leave" | "cover" | "face" | "time" | "phone" }; // skipped = ระบบข้ามข้อนี้ทันทีเพราะออกจากหน้า (chosen = -1)
 const nowMs = () => Date.now(); // เวลาปัจจุบัน (เรียกเฉพาะตอนกดปุ่ม ไม่ได้เรียกระหว่างวาดหน้าจอ)
 const scoreOf = (all: Answer[]) => all.filter((a) => a.correct && !a.voided).length;
 
@@ -197,7 +197,7 @@ export default function CourseRoom({
   const answered = selected !== null;
   // ช่วงหักคะแนน: ตรวจพบว่าออกจากหน้า/ถูกบังนานระหว่างข้อไหน → ข้ามข้อนั้นทันที (ไม่ได้คะแนน)
   const finishRef = useRef<(all: Answer[]) => void>(() => undefined);
-  const skipCurrent = (key: string, why: "leave" | "cover" | "face" | "time" = "leave") => {
+  const skipCurrent = (key: string, why: "leave" | "cover" | "face" | "time" | "phone" = "leave") => {
     if (!guarded || mode !== "enforce" || !current || current.q.id !== key || selected !== null) return false;
     qTimes.current.push(Math.round((nowMs() - qStart.current) / 1000));
     const all: Answer[] = [...answers, { qid: key, chosen: -1, correct: false, voided: true, skipped: true, why }];
@@ -215,15 +215,17 @@ export default function CourseRoom({
   };
   const guard = useLeaveGuard(view === "QUIZ" && guarded, view === "QUIZ" && current && !answered ? current.q.id : null, skipCurrent);
   // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 0.5 วินาที → ช่วงหักคะแนนข้ามข้อ · ช่วงทดลองเตือน+บันทึก
-  const cam = useCameraGuard(() => {
-    if (guarded) liveEvent("face");
-    const skipped = current ? skipCurrent(current.q.id, "face") : false;
+  //   พบมือถือในกล้อง 2 ภาพติดกัน (9 พ.ย.) → เหมือนกัน
+  const cam = useCameraGuard((_ms, kind) => {
+    if (guarded) liveEvent(kind);
+    const skipped = current ? skipCurrent(current.q.id, kind) : false;
+    const what = kind === "phone" ? "📱 พบมือถือในกล้อง" : "📷 มีอะไรบังใบหน้า (จมูกขึ้นไป)";
     setCamNotice(
       mode === "enforce"
         ? skipped
-          ? `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ข้อที่แล้วถูกข้าม (ไม่ได้คะแนน)`
-          : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป)`
-        : `📷 มีอะไรบังใบหน้า (จมูกขึ้นไป) — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
+          ? camSkipText(kind)
+          : what
+        : `${what} — ช่วงทดลอง ระบบบันทึกให้ครูเห็น (ยังไม่หักคะแนน)`
     );
     return skipped;
   });
@@ -287,7 +289,7 @@ export default function CourseRoom({
     startedAt.current = nowMs();
     if (g) {
       const n = lessons.findIndex((x) => x.id === lesson.id) + 1;
-      liveStart(email, { room, a: "course", c: courseId, l: lesson.id, t: `${L}ที่ ${lesson.hour || n}`, tot: qs.length, cm });
+      liveStart(email, { room, a: "course", c: courseId, l: lesson.id, t: `${L}ที่ ${lesson.hour || n}`, tot: qs.length, cm, pd: cm === "cam" ? cam.phoneState : undefined });
     }
     scrollTop();
   };
@@ -326,7 +328,7 @@ export default function CourseRoom({
         ? {
             guard: guard.stats(all.filter((a) => a.voided).length, mode),
             qt: qTimes.current,
-            cam: { mode: roundCam, covers: cam.counts().covers, coverMs: cam.counts().coverMs, timeouts: timeoutsRef.current },
+            cam: { mode: roundCam, covers: cam.counts().covers, coverMs: cam.counts().coverMs, timeouts: timeoutsRef.current, phones: cam.counts().phones, pd: cam.counts().phoneState },
           }
         : {}),
       onSlow: () => setSaveState("slow"),
@@ -639,10 +641,10 @@ export default function CourseRoom({
             <li><b>อยู่ในหน้านี้ตลอด</b> จนทำครบ {total} ข้อ — ห้ามสลับแอป สลับแท็บ กลับหน้าโฮม หรือเรียก Gemini / วงกลมค้นหา · คลุมหรือคัดลอกโจทย์ไม่ได้</li>
             <li>
               {mode === "enforce"
-                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไป หรือ (ไม่ใช้กล้อง) หมดเวลาข้อละ {Q_TIME_MS / 1000} วินาที ระหว่างข้อไหน <b className="text-rose-600">ระบบข้ามข้อนั้นทันที ไม่ได้คะแนน</b></>
+                ? <>ออกจากหน้า หน้าต่างอื่นบังนานเกิน 3 วินาที (ใช้กล้อง) มีอะไรบังใบหน้าตั้งแต่จมูกขึ้นไปหรือมีมือถือเครื่องอื่นในภาพ หรือ (ไม่ใช้กล้อง) หมดเวลาข้อละ {Q_TIME_MS / 1000} วินาที ระหว่างข้อไหน <b className="text-rose-600">ระบบข้ามข้อนั้นทันที ไม่ได้คะแนน</b></>
                 : <>ช่วงทดลอง (ถึง 15 พ.ย.): ระบบ <b>บันทึก</b> การออกจากหน้า การบังใบหน้า และการหมดเวลาให้ครูเห็น (ยังไม่หักคะแนน)</>}
             </li>
-            <li>ใช้กล้อง: <b>ห้ามเอามือหรือสิ่งของขึ้นใกล้หน้า</b> (เกาจมูก ขยี้ตา หาว ก็นับ) · ตั้งมือถือให้กล้องเห็นหน้า ไม่วางราบ · ไม่ใช้กล้อง: นั่งที่เดิม ครูดูจากหน้าติดตามสด · จับเวลาข้อละ {Q_TIME_MS / 1000} วินาที (ข้อยาว {(Q_TIME_MS + Q_TIME_LONG_EXTRA) / 1000})</li>
+            <li>ใช้กล้อง: <b>ห้ามเอามือหรือสิ่งของขึ้นใกล้หน้า</b> (เกาจมูก ขยี้ตา หาว ก็นับ) · <b>เก็บมือถือเครื่องอื่นให้พ้นกล้อง</b> (เห็นแวบเดียวก็นับ) · ตั้งมือถือให้กล้องเห็นหน้า ไม่วางราบ · ไม่ใช้กล้อง: นั่งที่เดิม ครูดูจากหน้าติดตามสด · จับเวลาข้อละ {Q_TIME_MS / 1000} วินาที (ข้อยาว {(Q_TIME_MS + Q_TIME_LONG_EXTRA) / 1000})</li>
             <li>ออกจากหน้าครบ {GUARD_FLAG_AT} ครั้ง ครูจะเห็นเครื่องหมาย 🚩 และอาจให้ทำต่อหน้าครู</li>
           </ol>
         </div>
@@ -718,7 +720,7 @@ export default function CourseRoom({
           {wrongSoFar > 0 && <span className="text-gray-400">รอบนี้ยังไม่ผ่าน แต่ทำให้จบเพื่อดูเฉลยแล้วลองใหม่</span>}
         </div>
 
-        {shield && <CoverShield />}
+        {shield && <CoverShield phone={cam.phone} />}
         <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={shield} {...noCopyProps}>
           <p className="text-base md:text-lg font-bold text-gray-900 leading-relaxed">
             <Rich text={current.q.q} />
@@ -831,7 +833,7 @@ export default function CourseRoom({
                   <div key={a.qid} className="border-2 border-rose-100 rounded-2xl p-3">
                     <p className="text-sm font-bold text-gray-900 mb-1"><Rich text={q.q} /></p>
                     {a.skipped ? (
-                      <p className="text-xs text-orange-700 font-bold">⏭ ถูกข้าม เพราะ{a.why === "face" ? "มีอะไรบังใบหน้า (จมูกขึ้นไป)" : a.why === "cover" ? "มีหน้าต่างอื่นบังหน้าแอป" : a.why === "time" ? "หมดเวลา" : "ออกจากหน้าแอป"}ระหว่างทำ</p>
+                      <p className="text-xs text-orange-700 font-bold">⏭ ถูกข้าม เพราะ{a.why === "face" ? "มีอะไรบังใบหน้า (จมูกขึ้นไป)" : a.why === "phone" ? "พบมือถือในกล้อง" : a.why === "cover" ? "มีหน้าต่างอื่นบังหน้าแอป" : a.why === "time" ? "หมดเวลา" : "ออกจากหน้าแอป"}ระหว่างทำ</p>
                     ) : (
                       <p className="text-xs text-rose-600">✗ ตอบ: <Rich text={q.options[a.chosen]} /></p>
                     )}
