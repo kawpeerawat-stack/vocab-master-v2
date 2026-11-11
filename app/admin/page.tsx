@@ -599,9 +599,9 @@ export default function AdminDashboard() {
 
             {spot && <SpotCheck title={`ม.${roomFilter} · ${course.title ?? ""}`.trim()} picks={spot.picks} total={spot.total} />}
 
-            {/* 11 พ.ย.: ✅ ตรวจสัปดาห์แรก — ใครทำครบ ใครยังไม่ทำ (นับเฉพาะรายชื่อทางการของห้อง/ชั้นที่เลือก) */}
-            {(mode === "matrix" || mode === "grades") && (() => {
-              const w1 = lessons.filter((l) => (l.week ?? l.hour) === 1);
+            {/* 11 พ.ย.: ✅ ตรวจรายสัปดาห์ (ค่าเริ่มต้น สัปดาห์ 1–2 · เลือกแถบสัปดาห์แล้วแสดงสัปดาห์นั้น) — ใครทำครบ ใครยังไม่ทำ (นับเฉพาะรายชื่อทางการของห้อง/ชั้นที่เลือก) */}
+            {(mode === "matrix" || mode === "grades") && (weekSel ? [weekSel] : [1, 2]).map((wk) => {
+              const w1 = lessons.filter((l) => (l.week ?? l.hour) === wk);
               if (!w1.length) return null;
               const list = rows.filter((r) => r.inRoster && inRoom(r));
               const done: Row[] = [], part: Row[] = [], none: Row[] = [];
@@ -615,9 +615,9 @@ export default function AdminDashboard() {
               const lab = (r: Row) => `${r.room && roomFilter === "ALL" ? r.room + " " : ""}เลขที่ ${r.no} ${displayName(r.name)}`;
               const lost = rows.filter((r) => !r.inRoster && inRoom(r));
               return (
-                <details data-week1 open className="bg-white rounded-2xl border border-gray-100 mb-5 px-4 py-3 text-sm">
+                <details key={wk} data-week1={wk} open className="bg-white rounded-2xl border border-gray-100 mb-5 px-4 py-3 text-sm">
                   <summary className="cursor-pointer font-black text-gray-900">
-                    ✅ ตรวจสัปดาห์แรก ({L} {w1.map((l) => l.hour).join(", ")}) · {scopeLabel}:{" "}
+                    ✅ ตรวจสัปดาห์ {wk} ({L} {w1.map((l) => l.hour).join(", ")}) · {scopeLabel}:{" "}
                     <span className="text-emerald-700">ครบ {done.length}/{list.length} คน</span>
                     {part.length > 0 && <span className="text-amber-700"> · ทำไม่ครบ {part.length}</span>}
                     {none.length > 0 && <span className="text-rose-600"> · ยังไม่ได้ทำ {none.length}</span>}
@@ -633,11 +633,11 @@ export default function AdminDashboard() {
                       <p data-week1-lost><b className="text-gray-600">บัญชีที่มีผลแต่จับคู่รายชื่อไม่ได้ ({lost.length}):</b> {lost.map((r) => displayName(r.name)).join(" · ")}</p>
                     )}
                     {none.length + part.length + lost.length === 0 && <p className="text-emerald-700 font-bold">ทุกคนในรายชื่อทำครบแล้ว</p>}
-                    <p className="text-gray-400">นับ “ครบ” = ผ่านทุก{L}ของสัปดาห์ 1 (รวมที่ทำล่วงหน้าแล้วได้รับอนุโลม) · ผลจับคู่ตามชื่อ ถ้าพิมพ์เลขที่เดิมหรือสะกดคลาดเคลื่อนเล็กน้อยระบบจับคู่ให้</p>
+                    <p className="text-gray-400">นับ “ครบ” = ผ่านทุก{L}ของสัปดาห์ {wk} (รวมที่ทำล่วงหน้าแล้วได้รับอนุโลม) · ผลจับคู่ตามชื่อ ถ้าพิมพ์เลขที่เดิมหรือสะกดคลาดเคลื่อนเล็กน้อยระบบจับคู่ให้</p>
                   </div>
                 </details>
               );
-            })()}
+            })}
 
             {/* 9 พ.ย.: แถบแยกรายสัปดาห์ — ดูทีละบท/สัปดาห์ เช็คง่าย */}
             {(mode === "matrix" || mode === "grades") && (
