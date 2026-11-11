@@ -31,7 +31,7 @@ import {
 } from "../lib/courses";
 import { doneEarly, doneGraced, thaiDayOf } from "../lib/early";
 import { openDay } from "../lib/sync";
-import { GRADES, ROSTER, displayName, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
+import { EXCUSED, GRADES, ROSTER, displayName, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
 import VocabAdmin from "./_vocab/VocabAdmin";
 import { LivePanel, type LiveEntry } from "./_parts/LivePanel";
@@ -604,11 +604,12 @@ export default function AdminDashboard() {
               const w1 = lessons.filter((l) => (l.week ?? l.hour) === wk);
               if (!w1.length) return null;
               const list = rows.filter((r) => r.inRoster && inRoom(r));
-              const done: Row[] = [], part: Row[] = [], none: Row[] = [];
+              const done: Row[] = [], part: Row[] = [], none: Row[] = [], excused: Row[] = [];
               for (const r of list) {
                 const n = w1.filter((l) => r.progress[l.id]?.passed).length;
                 const tried = w1.some((l) => (r.progress[l.id]?.attempts ?? 0) > 0);
                 if (n === w1.length) done.push(r);
+                else if (EXCUSED[`${r.room}|${r.no}`]) excused.push(r);
                 else if (n > 0 || tried) part.push(r);
                 else none.push(r);
               }
@@ -621,6 +622,7 @@ export default function AdminDashboard() {
                     <span className="text-emerald-700">ครบ {done.length}/{list.length} คน</span>
                     {part.length > 0 && <span className="text-amber-700"> · ทำไม่ครบ {part.length}</span>}
                     {none.length > 0 && <span className="text-rose-600"> · ยังไม่ได้ทำ {none.length}</span>}
+                    {excused.length > 0 && <span className="text-gray-500"> · ลา/ขาด {excused.length}</span>}
                   </summary>
                   <div className="mt-2 flex flex-col gap-1.5 text-xs text-gray-700 leading-relaxed">
                     {none.length > 0 && (
@@ -629,10 +631,13 @@ export default function AdminDashboard() {
                     {part.length > 0 && (
                       <p data-week1-part><b className="text-amber-700">ทำแล้วแต่ยังไม่ครบ/ไม่ผ่าน:</b> {part.map(lab).join(" · ")}</p>
                     )}
+                    {excused.length > 0 && (
+                      <p data-week1-excused><b className="text-gray-600">ลา/ขาดเรียน (ไม่นับว่าค้าง):</b> {excused.map((r) => `${lab(r)} — ${EXCUSED[`${r.room}|${r.no}`]}`).join(" · ")}</p>
+                    )}
                     {lost.length > 0 && (
                       <p data-week1-lost><b className="text-gray-600">บัญชีที่มีผลแต่จับคู่รายชื่อไม่ได้ ({lost.length}):</b> {lost.map((r) => displayName(r.name)).join(" · ")}</p>
                     )}
-                    {none.length + part.length + lost.length === 0 && <p className="text-emerald-700 font-bold">ทุกคนในรายชื่อทำครบแล้ว</p>}
+                    {none.length + part.length + lost.length + excused.length === 0 && <p className="text-emerald-700 font-bold">ทุกคนในรายชื่อทำครบแล้ว</p>}
                     <p className="text-gray-400">นับ “ครบ” = ผ่านทุก{L}ของสัปดาห์ {wk} (รวมที่ทำล่วงหน้าแล้วได้รับอนุโลม) · ผลจับคู่ตามชื่อ ถ้าพิมพ์เลขที่เดิมหรือสะกดคลาดเคลื่อนเล็กน้อยระบบจับคู่ให้</p>
                   </div>
                 </details>

@@ -29,6 +29,11 @@ const ALIASES: Record<string, string> = {
   kannatchakorthong: "4/2|30", // กัญญ์ณัชชา กองทอง
 };
 
+// นักเรียนที่ลา/ขาดเรียน (ครูแจ้ง) — กล่อง ✅ ตรวจรายสัปดาห์ จะแยกไว้ ไม่นับเป็น "ยังไม่ได้ทำ" · คีย์ = "ห้อง|เลขที่"
+export const EXCUSED: Record<string, string> = {
+  "4/2|30": "ลาป่วย", // กัญญ์ณัชชา กองทอง (ครูแจ้ง 11 พ.ย.)
+};
+
 function lev(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
