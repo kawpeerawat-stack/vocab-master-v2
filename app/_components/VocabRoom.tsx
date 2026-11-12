@@ -1356,7 +1356,7 @@ export default function VocabRoom({ email, name, onExit, shared, extra = false }
           {it.retry > 0 && <span className="text-[11px] font-black bg-rose-100 text-rose-700 px-2 py-1 rounded-full">🔁 วนกลับมาถามอีกครั้ง</span>}
         </div>
         {mode === "CHECK" && picked === null && guard.split && <SplitShield leftMs={guard.splitLeft} />}
-        {mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam) && <CoverShield phone={cam.phone} />}
+        {mode === "CHECK" && roundCam === "cam" && picked === null && isCovered(cam) && <CoverShield phone={cam.phone} reason={cam.faceReason} />}
         <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={mode === "CHECK" && picked === null && (guard.split || (roundCam === "cam" && isCovered(cam)))} {...(mode === "CHECK" ? noCopyProps : {})}>
           {it.kind === "en2th" && (
             <p className="text-center">

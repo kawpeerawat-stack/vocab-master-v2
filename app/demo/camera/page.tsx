@@ -166,7 +166,7 @@ export default function CameraDemo() {
                 <button onClick={() => { setCamNotice(null); guard.clearNotice(); }} className="text-xs underline shrink-0">รับทราบ</button>
               </div>
             )}
-            {useCam && picked === null && isCovered(cam) && <CoverShield phone={cam.phone} />}
+            {useCam && picked === null && isCovered(cam) && <CoverShield phone={cam.phone} reason={cam.faceReason} />}
             <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={useCam && picked === null && isCovered(cam)} {...noCopyProps}>
               <p className="text-base font-bold text-gray-900">{strip(cur.q)}</p>
             </div>
