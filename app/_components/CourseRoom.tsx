@@ -260,7 +260,7 @@ export default function CourseRoom({
       scrollTop();
     },
   });
-  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 0.5 วินาที → ช่วงหักคะแนนข้ามข้อ · ช่วงทดลองเตือน+บันทึก
+  // กล้อง: มีอะไรบังใบหน้า (จมูกขึ้นไป) นานเกิน 1.5 วินาที → ช่วงหักคะแนนข้ามข้อ · ช่วงทดลองเตือน+บันทึก
   //   พบมือถือในกล้อง 2 ภาพติดกัน (9 พ.ย.) → เหมือนกัน
   const cam = useRoomCamera(shared, (_ms, kind) => {
     if (guarded) liveEvent(kind);
@@ -673,7 +673,7 @@ export default function CourseRoom({
             <button onClick={() => setStopMsg("")} className="shrink-0 text-xs underline">รับทราบ</button>
           </div>
         )}
-        {!extra && !progress[lesson.id]?.passed && capReached(dayR) && <RoundCapPanel email={email} onLifted={() => setDayR(readDay(email))} />}
+        {!extra && !progress[lesson.id]?.passed && capReached(dayR) && <RoundCapPanel email={email} room={roomOf(name)} onLifted={() => setDayR(readDay(email))} />}
         <button
           type="button"
           onClick={beginQuiz}
@@ -725,7 +725,7 @@ export default function CourseRoom({
           </ol>
         </div>
         <CamChooser
-          email={email}
+          room={roomOf(name)}
           cam={cam}
           want={camWant}
           setWant={(on) => {

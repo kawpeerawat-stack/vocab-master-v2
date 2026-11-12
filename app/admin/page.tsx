@@ -539,7 +539,7 @@ export default function AdminDashboard() {
 
         {error && <p className="bg-rose-50 text-rose-700 font-bold rounded-xl p-3 mb-4">{error}</p>}
         <LivePanel entries={liveEntries} />
-        <CodeIssuer docs={allStudents} />
+        <CodeIssuer />
         <StudentManager docs={allStudents} />
         <PurgeEarly docs={allStudents} />
         <LegacyPanel students={students} />

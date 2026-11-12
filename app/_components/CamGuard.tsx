@@ -16,10 +16,10 @@
 // ─────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useRef, useState } from "react";
 import { redeemCode } from "../lib/teacherCode";
-import { codeCloud, liftCap, ROUND_CAP } from "../lib/rounds";
+import { liftCap, ROUND_CAP } from "../lib/rounds";
 import { serverNow, syncClock } from "../lib/sync";
 
-export const COVER_FACE_MS = 500; // บังต่อเนื่องนานเท่านี้ (~5 ภาพ) = นับ 1 ครั้ง — กรองการกะพริบตา/ขยับหัว (8 พ.ย. ครูปรับจาก 0.3 เป็น 0.5 วินาที)
+export const COVER_FACE_MS = 1500; // บังต่อเนื่องนานเท่านี้ = นับ 1 ครั้ง — กรองการกะพริบตา/ส่ายหน้า/ปรับท่านั่ง (8 พ.ย. ครูปรับ 0.3→0.5 · 12 พ.ย. ครูปรับเป็น 1.5 วินาที เพราะนักเรียนส่ายหน้า/ปรับท่านั่งไม่ทัน)
 export const UPPER_CORR_MIN = 0.3; // ความคล้ายของบริเวณตา–หน้าผากกับตอนเทียบหน้า ต่ำกว่านี้ = มีอะไรบัง
 const BASE = "/mediapipe/face_detection";
 // ── ชั้น 3: ตรวจหามือถือ ──
@@ -592,10 +592,10 @@ export function CamChooser({
   required = false,
   preApproved = false,
   noCamMode = false,
-  email = "",
+  room = null,
 }: {
   cam: CamGuard;
-  email?: string; // v8.5: รหัสครูผูกกับอีเมลนักเรียนคนนี้ (ใช้ครั้งเดียว)
+  room?: string | null; // v8.6: รหัสครูเป็นรหัสของ "ห้อง" (เช่น 6/5) · ไม่รู้ห้อง = ใช้รหัสไม่ได้
   want: boolean;
   setWant: (on: boolean) => void;
   camRule: string;
@@ -696,7 +696,7 @@ export function CamChooser({
               <button type="button" onClick={() => void cam.start()} className="w-full py-3 bg-white border-2 border-[#003399] text-[#003399] font-black rounded-2xl">ลองเปิดกล้องอีกครั้ง</button>
               {required ? (
                 <div className="rounded-xl border-2 border-gray-200 p-3 space-y-2" data-nocam-code="1">
-                  <p className="text-xs font-bold text-gray-700">เครื่องนี้เปิดกล้องไม่ได้จริง? <b>ยกมือเรียกครู</b> — ครูจะออกรหัสเฉพาะเครื่องนี้ให้ (ใช้ได้ครั้งเดียว หมดอายุใน 10–20 นาที) (ทำแบบจับเวลา {noCamRule} · ครูเห็น 🚫)</p>
+                  <p className="text-xs font-bold text-gray-700">เครื่องนี้เปิดกล้องไม่ได้จริง? <b>ยกมือเรียกครู</b> — ครูจะมาตรวจเครื่องและบอกรหัสของห้อง (ใช้ได้ภายในคาบ) (ทำแบบจับเวลา {noCamRule} · ครูเห็น 🚫)</p>
                   <div className="flex gap-2">
                     <input
                       inputMode="numeric"
@@ -716,10 +716,10 @@ export function CamChooser({
                       onClick={async () => {
                         setCodeBusy(true);
                         await syncClock(); // ใช้เวลาของเซิร์ฟเวอร์ (นาฬิกามือถือผิดก็ไม่เป็นไร)
-                        const r = await redeemCode("nocam", email, code, serverNow(), codeCloud("nocam", email));
+                        const r = redeemCode("nocam", room, code, serverNow());
                         setCodeBusy(false);
                         if (r.result === "ok") onStart("camfail");
-                        else setCodeMsg(r.result === "used" ? "รหัสนี้ถูกใช้ไปแล้ว — ขอรหัสใหม่จากครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
+                        else setCodeMsg(r.result === "noroom" ? "ไม่พบห้องของคุณ — ออกจากระบบแล้วกรอกชั้นเรียนใหม่ หรือแจ้งครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
                       }}
                       className="shrink-0 px-4 py-2 bg-gray-700 text-white font-black rounded-xl disabled:opacity-50"
                     >
@@ -776,8 +776,8 @@ export function CoverShield({ phone }: { phone?: boolean }) {
     </div>
   );
 }
-// ยกเลิกรอบครบกำหนดของวันนี้ → เริ่มรอบเข้าสมุดคะแนนไม่ได้ · ครูปลดล็อกรายคนด้วยรหัส (ใช้ครั้งเดียว)
-export function RoundCapPanel({ email, onLifted }: { email: string; onLifted: () => void }) {
+// ยกเลิกรอบครบกำหนดของวันนี้ → เริ่มรอบเข้าสมุดคะแนนไม่ได้ · ครูปลดล็อกด้วยรหัสห้อง
+export function RoundCapPanel({ email, room, onLifted }: { email: string; room: string | null; onLifted: () => void }) {
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -787,7 +787,7 @@ export function RoundCapPanel({ email, onLifted }: { email: string; onLifted: ()
       <p className="text-xs font-bold text-rose-700 mt-1 leading-relaxed">
         (ออกกลางรอบ / รีเฟรชหรือปิดหน้าระหว่างรอบ / แบ่งจอ) จึงเริ่มรอบที่เข้าสมุดคะแนนอีกไม่ได้ในวันนี้ — พรุ่งนี้เริ่มใหม่ได้ · ฝึกเพิ่มและเรียนบทได้ตามปกติ
         <br />
-        เหตุผลจำเป็น (เช่น เครื่องดับ เน็ตหลุด) <b>ยกมือเรียกครู</b> — ครูจะออกรหัสปลดล็อกเฉพาะเครื่องนี้ให้
+        เหตุผลจำเป็น (เช่น เครื่องดับ เน็ตหลุด) <b>ยกมือเรียกครู</b> — ครูจะมาตรวจเครื่องและบอกรหัสปลดล็อกของห้อง
       </p>
       <div className="flex gap-2 mt-2">
         <input
@@ -808,10 +808,10 @@ export function RoundCapPanel({ email, onLifted }: { email: string; onLifted: ()
           onClick={async () => {
             setBusy(true);
             await syncClock();
-            const r = await liftCap(email, code);
+            const r = liftCap(email, room, code);
             setBusy(false);
             if (r.result === "ok") onLifted();
-            else setMsg(r.result === "used" ? "รหัสนี้ถูกใช้ไปแล้ว — ขอรหัสใหม่จากครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
+            else setMsg(r.result === "noroom" ? "ไม่พบห้องของคุณ — ออกจากระบบแล้วกรอกชั้นเรียนใหม่ หรือแจ้งครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
           }}
           className="shrink-0 px-4 py-2 bg-rose-700 text-white font-black rounded-xl disabled:opacity-50"
         >
