@@ -114,11 +114,15 @@ export const tierStartText = (start: number) =>
   start >= 5 ? "ผ่านครบทั้ง 4 ระดับ — เริ่มคำศัพท์ขั้นสูง/คำเฉพาะข้อสอบได้เลย" : `เริ่มชุดคำศัพท์จากระดับ ${start} · ${BANK.tiers[String(start)].th}`;
 
 // ── บันทึก ──
-export interface GuardRec { lv?: number; aw?: number; cv?: number; ph?: number; sp?: number; cm?: string }
+export interface GuardRec { lv?: number; aw?: number; cv?: number; ph?: number; sp?: number; cm?: string; nd?: number }
 export interface PreRec {
   f: string; // ฉบับ
   at0: number; // เริ่มข้อสอบหลัก (เวลาเซิร์ฟเวอร์)
   a?: string; // คำตอบข้อสอบหลัก 40 ตัว
+  ts?: string; // วินาทีที่ใช้ต่อข้อ (40 ค่า คั่นด้วย ,) — ใช้ตรวจความตั้งใจ
+  sl?: string; // ตำแหน่งช่องที่กด (0–3 · - = ไม่ตอบ) 40 ตัว — ใช้ตรวจรูปแบบคำตอบ
+  vts?: string;
+  vsl?: string;
   at?: number; // ส่งข้อสอบหลัก
   ms?: number;
   to?: 1; // ส่งเพราะหมดเวลา
@@ -148,6 +152,7 @@ export function parsePreRec(d: unknown): PreRec | null {
   const out: PreRec = { f: typeof r.f === "string" ? r.f : BANK.form, at0: num("at0") ?? 0 };
   if (typeof r.a === "string") out.a = r.a;
   if (typeof r.v === "string") out.v = r.v;
+  for (const k of ["ts", "sl", "vts", "vsl"] as const) if (typeof r[k] === "string") out[k] = r[k] as string;
   for (const k of ["at", "ms", "sc", "ex", "vt0", "vat", "vs", "r"] as const) {
     const v = num(k);
     if (v !== undefined) out[k] = v;
@@ -276,10 +281,20 @@ export function vocabStats(list: Picks[]): { n: number; tierPass: number[]; star
   return { n: list.length, tierPass: tierPass.map((c) => pct(c, list.length)), start };
 }
 // ข้อความไลน์: รายชื่อตามกลุ่ม / คนที่ยังไม่ทำ
-export interface PreLineRow { no: number; name: string; band?: string | null; stage: PreStage }
-export function preLineText(room: string, rows: PreLineRow[], mode: "groups" | "missing", withNames: boolean): string {
+export interface PreLineRow { no: number; name: string; band?: string | null; stage: PreStage; eff?: EffortLevel }
+export function preLineText(room: string, rows: PreLineRow[], mode: "groups" | "missing" | "recheck", withNames: boolean): string {
   const who = (r: PreLineRow) => (withNames ? `${r.no} ${r.name}` : `${r.no}`);
   const join = (rs: PreLineRow[]) => (withNames ? rs.map(who).join("\n") : rs.map(who).join(", "));
+  if (mode === "recheck") {
+    const low = rows.filter((r) => r.eff === "low");
+    const chk = rows.filter((r) => r.eff === "check");
+    const head = `📝 Pre-test ม.${room} — ผลที่ควรให้ทำซ้ำ/คุยด้วย`;
+    if (!low.length && !chk.length) return `${head}\n✅ ไม่มีผลที่น่าสงสัย`;
+    const out = [head];
+    if (low.length) out.push(`\nตั้งใจต่ำ (ให้ทำซ้ำ) ${low.length} คน\n${withNames ? "" : "เลขที่ "}${join(low)}`);
+    if (chk.length) out.push(`\nควรตรวจ/คุยด้วย ${chk.length} คน\n${withNames ? "" : "เลขที่ "}${join(chk)}`);
+    return out.join("\n");
+  }
   if (mode === "missing") {
     const miss = rows.filter((r) => r.stage !== "done");
     const head = `📝 Pre-test ม.${room} — ยังทำไม่ครบ`;
@@ -294,4 +309,103 @@ export function preLineText(room: string, rows: PreLineRow[], mode: "groups" | "
   const miss = rows.filter((r) => !r.band);
   if (miss.length) out.push(`\nยังไม่ได้ทำ ${miss.length} คน: ${miss.map((r) => r.no).join(", ")}`);
   return out.join("\n");
+}
+
+// ── ตรวจความตั้งใจ (คิดใหม่จากข้อมูลที่เก็บไว้ทุกครั้ง → ปรับเกณฑ์ภายหลังได้ ไม่ต้องให้นักเรียนสอบใหม่) ──
+// เก็บระหว่างทำ: เวลาต่อข้อ (วินาที) + ตำแหน่งช่องที่กด · เก็บในเครื่องแยกจากคำตอบ แล้วใส่ใน rec ตอนส่ง
+export interface Trk { ts: number[]; vts: number[]; sl: number[]; vsl: number[]; nd: number }
+export const emptyTrk = (): Trk => ({ ts: Array(PRE_ITEMS.length).fill(0), vts: Array(PRE_VOCAB.length).fill(0), sl: Array(PRE_ITEMS.length).fill(-1), vsl: Array(PRE_VOCAB.length).fill(-1), nd: 0 });
+const TKEY = (email: string) => `pre4t:${emailId(email)}`;
+export function loadTrk(email: string): Trk {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(TKEY(email)) : null;
+    const j = raw ? (JSON.parse(raw) as Partial<Trk>) : null;
+    const e = emptyTrk();
+    const fit = (a: unknown, base: number[]) => base.map((d, i) => (Array.isArray(a) && typeof a[i] === "number" && isFinite(a[i]) ? (a[i] as number) : d));
+    return j ? { ts: fit(j.ts, e.ts), vts: fit(j.vts, e.vts), sl: fit(j.sl, e.sl), vsl: fit(j.vsl, e.vsl), nd: typeof j.nd === "number" ? j.nd : 0 } : e;
+  } catch {
+    return emptyTrk();
+  }
+}
+export function saveTrk(email: string, t: Trk | null) {
+  try {
+    if (t) localStorage.setItem(TKEY(email), JSON.stringify(t));
+    else localStorage.removeItem(TKEY(email));
+  } catch {
+    /* ไม่เป็นไร */
+  }
+}
+export const encodeSecs = (a: number[]) => a.map((x) => Math.max(0, Math.min(600, Math.round(x)))).join(",");
+export const decodeSecs = (s: unknown, n: number): number[] | null => {
+  if (typeof s !== "string" || !s) return null;
+  const p = s.split(",").map(Number);
+  return p.length === n && p.every((x) => isFinite(x) && x >= 0) ? p : null;
+};
+export const encodeSlots = (a: number[]) => a.map((x) => (x >= 0 && x <= 9 ? String(x) : "-")).join("");
+
+// เวลาขั้นต่ำที่ "พอจะอ่านโจทย์+ตัวเลือกได้จริง" (วินาที): 1.5 + จำนวนคำ/7 · ต่ำสุด 2 สูงสุด 8 · คำศัพท์ 2 วินาที
+export function minSecFor(it: PItem | VItem): number {
+  if (!("sk" in it)) return 2;
+  const words = [it.q, ...it.o].join(" ").replace(/\{\d\}/g, " ").split(/\s+/).filter(Boolean).length;
+  return Math.max(2, Math.min(8, Math.round((1.5 + words / 7) * 10) / 10));
+}
+export type EffortLevel = "na" | "ok" | "check" | "low";
+export interface Effort { level: EffortLevel; reasons: string[]; rapid: number; answered: number; rapidPct: number; totalSec: number; run: number; blank: number }
+export const EFFORT_TH: Record<EffortLevel, string> = { na: "ยังไม่ส่ง", ok: "ปกติ", check: "ควรตรวจ", low: "ตั้งใจต่ำ" };
+export function effortOf(r: PreRec | null | undefined): Effort {
+  const out: Effort = { level: "na", reasons: [], rapid: 0, answered: 0, rapidPct: 0, totalSec: 0, run: 0, blank: 0 };
+  if (!r || typeof r.a !== "string") return out;
+  const picks = decodePicks(r.a, PRE_ITEMS.length);
+  const secs = decodeSecs(r.ts, PRE_ITEMS.length);
+  const slots = decodePicks(r.sl, PRE_ITEMS.length);
+  out.answered = picks.filter((x) => x !== null).length;
+  out.blank = PRE_ITEMS.length - out.answered;
+  let lv = 0; // 0 ปกติ · 1 ควรตรวจ · 2 ต่ำ
+  const flag = (l: number, why: string) => {
+    lv = Math.max(lv, l);
+    out.reasons.push(why);
+  };
+  if (out.blank >= 20) flag(2, `ไม่ตอบ ${out.blank} ข้อ`);
+  else if (out.blank >= 10) flag(1, `ไม่ตอบ ${out.blank} ข้อ`);
+  if (secs) {
+    out.totalSec = Math.round(secs.reduce((a, b) => a + b, 0));
+    PRE_ITEMS.forEach((it, i) => {
+      if (picks[i] !== null && secs[i] < minSecFor(it)) out.rapid++;
+    });
+    out.rapidPct = out.answered ? Math.round((out.rapid / out.answered) * 100) : 0;
+    if (out.answered >= 10) {
+      if (out.rapidPct >= 40) flag(2, `ตอบเร็วเกินอ่านทัน ${out.rapid}/${out.answered} ข้อ`);
+      else if (out.rapidPct >= 25) flag(1, `ตอบเร็วเกินอ่านทัน ${out.rapid}/${out.answered} ข้อ`);
+    }
+    if (out.answered >= 30 && out.totalSec < 600) flag(1, `ใช้เวลารวมแค่ ${Math.round(out.totalSec / 60)} นาที`);
+  }
+  if (r.sl) {
+    let run = 0;
+    let prev = -1;
+    const share = [0, 0, 0, 0];
+    slots.forEach((x) => {
+      if (x === null) {
+        prev = -1;
+        run = 0;
+        return;
+      }
+      run = x === prev ? run + 1 : 1;
+      prev = x;
+      out.run = Math.max(out.run, run);
+      if (x >= 0 && x < 4) share[x]++;
+    });
+    const sa = slots.filter((x) => x !== null).length;
+    if (out.run >= 10) flag(2, `เลือกช่องเดิมติดกัน ${out.run} ข้อ`);
+    else if (out.run >= 8) flag(1, `เลือกช่องเดิมติดกัน ${out.run} ข้อ`);
+    if (sa >= 20 && Math.max(...share) / sa >= 0.55) flag(1, `เลือกช่อง ${"ABCD"[share.indexOf(Math.max(...share))]} ${Math.round((Math.max(...share) / sa) * 100)}% ของข้อที่ตอบ`);
+  }
+  const vsecs = decodeSecs(r.vts, PRE_VOCAB.length);
+  if (vsecs && typeof r.v === "string") {
+    const vp = decodePicks(r.v, PRE_VOCAB.length);
+    const va = vp.filter((x) => x !== null).length;
+    const vr = vp.filter((x, i) => x !== null && vsecs[i] < 2).length;
+    if (va >= 10 && vr / va >= 0.5) flag(1, `คำศัพท์ตอบเร็วเกินอ่านทัน ${vr}/${va} ข้อ`);
+  }
+  out.level = lv >= 2 ? "low" : lv === 1 ? "check" : "ok";
+  return out;
 }

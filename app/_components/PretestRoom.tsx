@@ -14,21 +14,28 @@ import {
   VOCAB_MS,
   bandOf,
   decodePicks,
+  emptyTrk,
   encodePicks,
+  encodeSecs,
+  encodeSlots,
   fmtClock,
   gradeMain,
   gradeVocab,
   leftMs,
   loadPreLocal,
+  loadTrk,
+  minSecFor,
   mergePre,
   optionOrder,
   savePreLocal,
+  saveTrk,
   stageOf,
   tierStartText,
   type Ctx,
   type Picks,
   type PreLocal,
   type PreRec,
+  type Trk,
 } from "../lib/pretest";
 import { readCloudPre, writeCloudPre } from "../lib/pretestCloud";
 import { noCopyProps, useLeaveGuard } from "../lib/guard";
@@ -192,12 +199,43 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
   const [sent, setSent] = useState<PreLocal["sent"]>("none");
   const [camNote, setCamNote] = useState<string | null>(null);
   const camCount = useRef({ cv: 0, ph: 0 });
+  const [nudge, setNudge] = useState(false);
+  // ตรวจความตั้งใจ: เวลาต่อข้อ + ช่องที่กด (เก็บในเครื่อง ใส่ใน rec ตอนส่ง)
+  const trk = useRef<Trk>(emptyTrk());
+  const lastT = useRef(0);
+  const quick = useRef(0); // จำนวนข้อล่าสุดที่ตอบเร็วเกินอ่านทัน ติดกัน
+  const sr = useRef({ testing: false, vocab: false, cur: 0 });
   const camOn = !!shared && !shared.fallback && shared.cam.status !== "off";
 
   const testing = view === "main" || view === "vocab";
   const vocabMode = view === "vocab";
   const items = vocabMode ? PRE_VOCAB : PRE_ITEMS;
   const curId = testing ? items[cur]?.id ?? null : null;
+  useEffect(() => {
+    sr.current = { testing, vocab: vocabMode, cur };
+  });
+  // เก็บเวลาที่เปิดข้อปัจจุบันไว้ (นับเฉพาะตอนหน้าแอปอยู่หน้าจอ)
+  const tick = useCallback((force?: boolean) => {
+    const t = performance.now();
+    const s = sr.current;
+    if (lastT.current && s.testing && (force || document.visibilityState === "visible")) {
+      const arr = s.vocab ? trk.current.vts : trk.current.ts;
+      arr[s.cur] = Math.min(600, (arr[s.cur] || 0) + Math.min(300, (t - lastT.current) / 1000));
+    }
+    lastT.current = t;
+  }, []);
+  useEffect(() => {
+    lastT.current = testing ? performance.now() : 0;
+  }, [testing, vocabMode]);
+  useEffect(() => {
+    if (!testing) return;
+    const vis = () => {
+      if (document.visibilityState === "hidden") tick(true);
+      else lastT.current = performance.now();
+    };
+    document.addEventListener("visibilitychange", vis);
+    return () => document.removeEventListener("visibilitychange", vis);
+  }, [testing, tick]);
 
   // ออกจากหน้าแอป / แบ่งจอ: บันทึกอย่างเดียว (Pre-test ไม่ข้ามข้อ)
   const guard = useLeaveGuard(testing, curId, () => false);
@@ -253,6 +291,8 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
       const r = m.rec;
       const p = m.useLocal && local ? local.picks : r?.a ? decodePicks(r.a, PRE_ITEMS.length) : emptyPicks(PRE_ITEMS.length);
       const vp = m.useLocal && local ? local.vpicks : r?.v ? decodePicks(r.v, PRE_VOCAB.length) : emptyPicks(PRE_VOCAB.length);
+      trk.current = r ? loadTrk(email) : emptyTrk();
+      if (!r) saveTrk(email, null);
       setRec(r);
       setPicks(p);
       setVpicks(vp);
@@ -287,16 +327,18 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
 
   const guardRec = () => {
     const g = guard.stats(0, "log");
-    return { lv: g.leaves, aw: g.awayMs, sp: g.splits, cv: camCount.current.cv, ph: camCount.current.ph, cm: camOn ? "cam" : shared?.fallback ? "camfail" : "nocam" };
+    return { lv: g.leaves, aw: g.awayMs, sp: g.splits, cv: camCount.current.cv, ph: camCount.current.ph, cm: camOn ? "cam" : shared?.fallback ? "camfail" : "nocam", nd: trk.current.nd };
   };
 
   // ── ส่งส่วนที่ 1 ──
   const submitMain = useCallback(
     (timeout: boolean) => {
       if (!rec || typeof rec.a === "string") return;
+      tick(true);
+      saveTrk(email, trk.current);
       const res = gradeMain(picks);
       const t = serverNow();
-      const r: PreRec = { ...rec, a: encodePicks(picks), at: t, ms: Math.min(MAIN_MS, t - rec.at0), sc: res.score, ex: res.ex, bd: res.band.id, g: guardRec(), ...(timeout ? { to: 1 as const } : {}) };
+      const r: PreRec = { ...rec, a: encodePicks(picks), ts: encodeSecs(trk.current.ts), sl: encodeSlots(trk.current.sl), at: t, ms: Math.min(MAIN_MS, t - rec.at0), sc: res.score, ex: res.ex, bd: res.band.id, g: guardRec(), ...(timeout ? { to: 1 as const } : {}) };
       setRec(r);
       setConfirm(false);
       setGrid(false);
@@ -316,10 +358,12 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
   const submitVocab = useCallback(
     (timeout: boolean) => {
       if (!rec || typeof rec.v === "string") return;
+      tick(true);
+      saveTrk(email, trk.current);
       const res = gradeVocab(vpicks);
-      const r: PreRec = { ...rec, v: encodePicks(vpicks), vat: serverNow(), vs: res.score, ...(timeout ? { vto: 1 as const } : {}) };
+      const r: PreRec = { ...rec, v: encodePicks(vpicks), vts: encodeSecs(trk.current.vts), vsl: encodeSlots(trk.current.vsl), vat: serverNow(), vs: res.score, ...(timeout ? { vto: 1 as const } : {}) };
       const g = guardRec();
-      r.g = { ...(rec.g ?? {}), lv: (rec.g?.lv ?? 0) + g.lv, aw: (rec.g?.aw ?? 0) + g.aw, sp: (rec.g?.sp ?? 0) + (g.sp ?? 0), cv: g.cv, ph: g.ph };
+      r.g = { ...(rec.g ?? {}), lv: (rec.g?.lv ?? 0) + g.lv, aw: (rec.g?.aw ?? 0) + g.aw, sp: (rec.g?.sp ?? 0) + (g.sp ?? 0), cv: g.cv, ph: g.ph, cm: rec.g?.cm ?? g.cm, nd: g.nd };
       setRec(r);
       setConfirm(false);
       setGrid(false);
@@ -378,6 +422,9 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
     setRec(r);
     setCur(0);
     guard.reset();
+    trk.current = emptyTrk();
+    quick.current = 0;
+    saveTrk(email, trk.current);
     camCount.current = { cv: 0, ph: 0 };
     cam.resetCounts();
     persist(r, picks, vpicks, "none");
@@ -400,6 +447,22 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
   }
 
   function pick(orig: number) {
+    tick();
+    const it0 = items[cur];
+    const slot = optionOrder(email, it0.id, it0.o.length, "fixed" in it0 ? it0.fixed : false).indexOf(orig);
+    const sarr = vocabMode ? trk.current.vsl : trk.current.sl;
+    const first = (vocabMode ? vpicks : picks)[cur] === null;
+    sarr[cur] = slot;
+    if (first) {
+      const spent = (vocabMode ? trk.current.vts : trk.current.ts)[cur] || 0;
+      quick.current = spent < minSecFor(it0) ? quick.current + 1 : 0;
+      if (quick.current >= 4) {
+        quick.current = 0;
+        trk.current.nd++;
+        setNudge(true);
+      }
+    }
+    saveTrk(email, trk.current);
     if (vocabMode) {
       const v = [...vpicks];
       v[cur] = orig;
@@ -413,6 +476,8 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
     }
   }
   function go(i: number) {
+    tick();
+    saveTrk(email, trk.current);
     setCur(Math.max(0, Math.min(items.length - 1, i)));
     setGrid(false);
     setConfirm(false);
@@ -606,6 +671,14 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
         <div className="rounded-xl p-3 mb-3 text-sm font-bold flex items-start gap-2 bg-amber-50 text-amber-900 border-2 border-amber-200">
           <span className="flex-1">{camNote}</span>
           <button onClick={() => setCamNote(null)} className="shrink-0 text-xs underline">
+            รับทราบ
+          </button>
+        </div>
+      )}
+      {nudge && (
+        <div className="rounded-xl p-3 mb-3 text-sm font-bold flex items-start gap-2 bg-sky-50 text-sky-900 border-2 border-sky-200" data-pre-nudge>
+          <span className="flex-1">⏱ ตอบเร็วมากหลายข้อติดกัน — ลองอ่านโจทย์ให้ครบอีกนิด ผลนี้ครูใช้เลือกแบบฝึกให้ตรงกับเรา ตอบตามที่เข้าใจจริงดีที่สุด</span>
+          <button onClick={() => setNudge(false)} className="shrink-0 text-xs underline">
             รับทราบ
           </button>
         </div>
