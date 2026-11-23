@@ -2,7 +2,7 @@
 import { FieldPath, deleteField, doc, updateDoc, type Firestore } from "firebase/firestore";
 import { db } from "../../lib/firebase";
 import { GRACE_UNTIL, doneEarly, thaiDayOf } from "../../lib/early";
-import { openDay } from "../../lib/sync";
+import { openDay, openDayOf } from "../../lib/sync";
 import { matchRoster, roomOf } from "../../lib/roster";
 import { computeStats, passedCount, type VCourse, type VProgress } from "../../lib/vocab300";
 import type { Course, CourseProgress } from "../../lib/courses";
@@ -82,7 +82,7 @@ export function scanEarly(docs: ScanDoc[], vocab: VCourse, courses: Record<strin
         if (l.hour <= GRACE_UNTIL || l.hour <= unlock) continue;
         const x = prog[l.id];
         if (!x) continue;
-        const od = openDay(l.start, room, course.classDays);
+        const od = openDayOf(course, l.start, room, l.hour); // รวมการเลื่อนรายห้อง (v10.1)
         if (!od) continue;
         const fresh = x.attempts > 0;
         if ((x.early && !fresh) || (fresh && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), od, false, l.hour))) {

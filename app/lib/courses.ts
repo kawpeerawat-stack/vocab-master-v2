@@ -11,7 +11,7 @@ import { db } from "./firebase";
 import { fetchJsonRetry } from "./fetchRetry";
 import { doc, FieldPath, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { isPurgeRec, markPurgeSeen, purgeCourse, purgeSeenAt } from "./purge";
-import { saveLocalUnlock, serial, verifiedWrite, type SyncIssue } from "./sync";
+import { saveLocalUnlock, serial, verifiedWrite, type RoomShift, type SyncIssue } from "./sync";
 import type { GuardStats } from "./guard";
 
 export { COURSE_REGISTRY, courseMeta } from "./courseRegistry";
@@ -62,6 +62,7 @@ export interface Course {
   classNote?: string; // วิธีใช้ในคาบ (แสดงบนการ์ดความก้าวหน้า)
   gradeBy?: "first" | "best"; // สมุดคะแนนใช้คะแนนรอบแรกหรือคะแนนดีที่สุด (ไม่ระบุ = ดีที่สุด)
   classDays?: Record<string, number>; // วันเรียนของแต่ละห้องนับจากวันจันทร์ (0–4) — บทเปิดเมื่อถึงวันเรียนของห้องในสัปดาห์นั้น
+  roomShift?: RoomShift; // v10.1: ห้องไหนเปิดบทไหนช้า/เร็วกว่าปฏิทินกลางกี่สัปดาห์ เช่น { "4/2": { "3": 1 } } (ไม่ระบุ = ไม่เลื่อน)
   units: { no: number; title: string; code?: string }[]; // code = ภาค A / B / C / D ในแบบเรียน
   lessons: CourseLesson[];
 }

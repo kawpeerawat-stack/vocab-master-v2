@@ -30,7 +30,7 @@ import {
   applyEarly,
 } from "../lib/courses";
 import { doneEarly, doneGraced, thaiDayOf } from "../lib/early";
-import { openDay } from "../lib/sync";
+import { openDayOf } from "../lib/sync";
 import { questionMap } from "../lib/pool";
 import { EXCUSED, GRADES, ROSTER, displayName, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
@@ -43,6 +43,7 @@ import { BookletPanel } from "./_parts/BookletPanel";
 import { PretestPanel } from "./_parts/PretestPanel";
 import type { LiveDoc } from "../lib/live";
 import { PurgeEarly } from "./_parts/PurgeEarly";
+import { WeakPanel } from "./_parts/WeakPanel";
 import { StudentManager } from "./_parts/StudentManager";
 import { isConfigId, isExtraId } from "../lib/extra";
 import { GuardMark, LegacyPanel, SpotCheck, UnlockButton, WeekTabs, guardEvents, guardTip, isFlagged, pickSpot, type SpotCand } from "./_parts/AdminTools";
@@ -140,7 +141,7 @@ export default function AdminDashboard() {
 
   const [grade, setGrade] = useState<string>("6");
   const [roomFilter, setRoomFilter] = useState<string>("ALL");
-  const [mode, setMode] = useState<"matrix" | "lesson" | "grades">("matrix");
+  const [mode, setMode] = useState<"matrix" | "lesson" | "grades" | "weak">("matrix");
   const [lessonId, setLessonId] = useState<string>("");
   const [search, setSearch] = useState("");
 
@@ -251,7 +252,7 @@ export default function AdminDashboard() {
             ...r,
             progress: applyEarly(r.progress, (id, x) => {
               const l = byId.get(id);
-              return !!l && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDay(l.start, r.room, course.classDays), l.hour <= r.unlock, l.hour);
+              return !!l && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDayOf(course, l.start, r.room, l.hour), l.hour <= r.unlock, l.hour);
             }),
           }
         : r
@@ -264,7 +265,7 @@ export default function AdminDashboard() {
   const L = course?.lessonWord ?? "บท"; // ฉบับ ม.4 เรียกว่า "คาบ"
   // สัปดาห์ 1–2 ทำล่วงหน้า → อนุโลมนับผ่าน (ป้าย "อ")
   const gracedCell = (r: { room: string | null; unlock: number }, l: { start?: string; hour: number }, p?: LessonProgress) =>
-    !!course && !!p && p.attempts > 0 && doneGraced(thaiDayOf(p.firstAt ?? p.passedAt ?? p.lastAt ?? 0), openDay(l.start, r.room, course.classDays), l.hour <= r.unlock, l.hour);
+    !!course && !!p && p.attempts > 0 && doneGraced(thaiDayOf(p.firstAt ?? p.passedAt ?? p.lastAt ?? 0), openDayOf(course, l.start, r.room, l.hour), l.hour <= r.unlock, l.hour);
   const shownLessons = weekSel ? lessons.filter((l) => (l.week ?? l.hour) === weekSel) : lessons;
   const qn = lessons[0]?.questions.length ?? 0;
   const passText = course?.passMin && course.passMin < qn ? `ถูก ${course.passMin}/${qn} ข้อขึ้นไป` : `ตอบถูกครบทุกข้อ (${qn}/${qn})`;
@@ -533,6 +534,9 @@ export default function AdminDashboard() {
           </button>}
           {area === "course" && <button onClick={() => setMode("grades")} className={`px-3 py-1.5 rounded-full text-sm font-bold ${mode === "grades" ? "bg-[#003399] text-white" : "bg-white text-gray-600 border border-gray-200"}`}>
             📒 สมุดคะแนน
+          </button>}
+          {area === "course" && <button onClick={() => setMode("weak")} className={`px-3 py-1.5 rounded-full text-sm font-bold ${mode === "weak" ? "bg-[#003399] text-white" : "bg-white text-gray-600 border border-gray-200"}`}>
+            🔎 จุดอ่อน
           </button>}
           <input
             value={search}
@@ -840,6 +844,11 @@ export default function AdminDashboard() {
                   {byFirst ? " * = ทำก่อนเริ่มเก็บคะแนนรอบแรก (ใช้คะแนนดีที่สุดแทน) หรือทำแบบเดิม 10 ข้อ (เทียบเป็นคะแนนเต็มปัจจุบัน) ·" : ""} ⚡ = ทำเร็วผิดปกติ · ↗n ออกจากหน้า · 📷n บังใบหน้า · 🚫 ไม่ใช้กล้อง · 🚩 รวม 3 ครั้งขึ้นไป · กด “⬇ สมุดคะแนน CSV” เพื่อนำไปลงคะแนน
                 </p>
               </div>
+            )}
+
+            {/* ── v10.1: จุดอ่อน (จากข้อที่พลาดจริงในคาบ) ── */}
+            {mode === "weak" && (
+              <WeakPanel course={course} rows={[...rosterRows, ...extraRows]} roomFilter={roomFilter} scopeLabel={scopeLabel} />
             )}
 
             {/* ── มุมมองรายบท ── */}

@@ -30,7 +30,7 @@ import {
 import { doneEarly, doneGraced, thaiDayOf } from "../lib/early";
 import { hoursNow, useSchoolHours } from "../lib/hours";
 import { HoursNote } from "./HoursNote";
-import { isIssue, issueText, loadLocalUnlock, openDay, serverToday, syncClock, thaiShort, type SyncState } from "../lib/sync";
+import { isIssue, issueText, loadLocalUnlock, openDayOf, serverToday, shiftWeeksOf, syncClock, thaiShort, weekRangeText, type SyncState } from "../lib/sync";
 import { camMode, GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, passNeed, qTimeLimit, Q_TIME_MS, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
 import { CamBox, CamChooser, camSkipText, CoverShield, isCovered, loadCamChoice, RoundCapPanel, saveCamChoice, SplitShield, TimerBar, useRoomCamera, type SharedCam } from "./CamGuard";
 import { capReached, readDay, ROUND_CAP, roundAbandon, roundBegin, roundEnd, roundSweep, roundsSync, type DayRounds } from "../lib/rounds";
@@ -139,7 +139,7 @@ export default function CourseRoom({
     return applyEarly(rawProgress, (id, x) => {
       const l = byId.get(id);
       if (!l) return false;
-      return doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDay(l.start, room, course.classDays), l.hour <= unlockN, l.hour);
+      return doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDayOf(course, l.start, room, l.hour), l.hour <= unlockN, l.hour);
     });
   }, [course, rawProgress, room, unlockN, extra]);
 
@@ -203,7 +203,14 @@ export default function CourseRoom({
   const lessons = course?.lessons ?? [];
   const L = course?.lessonWord ?? "บท"; // ฉบับ ม.4 เรียกว่า "คาบ"
   // บทเปิดเมื่อถึงวันเรียนของห้องในสัปดาห์นั้น · บทที่ผ่านวันเรียนแล้วเปิดค้างไว้ (ทำย้อนหลังได้) · ครูเปิดล่วงหน้ารายคนได้
-  const openOn = (l: CourseLesson) => (extra ? null : openDay(l.start, room, course?.classDays));
+  const openOn = (l: CourseLesson) => (extra ? null : openDayOf(course, l.start, room, l.hour));
+  // v10.1: ห้องที่เลื่อนวันเปิด → แสดงสัปดาห์/ช่วงวันที่ของห้องนั้น (ไม่ใช่ปฏิทินกลาง)
+  const weekText = (l: CourseLesson) => {
+    if (!l.week) return "";
+    const sh = extra ? 0 : shiftWeeksOf(course?.roomShift, room, l.hour);
+    const range = sh && l.start ? weekRangeText(l.start, sh) : l.dateLabel;
+    return `สัปดาห์ที่ ${l.week + sh}${range ? ` · ${range}` : ""}${l.pairNote ? ` · ${l.pairNote}` : ""}`;
+  };
   // 11 พ.ย.: บท 1–2 ที่ทำไว้ก่อนวันเรียน → ผ่านแบบอนุโลม (ป้ายบนการ์ด)
   const graceOf = (l: CourseLesson, p?: LessonProgress) =>
     !extra && !!p?.passed && doneGraced(thaiDayOf(p.firstAt ?? p.passedAt ?? p.lastAt ?? 0), openOn(l), l.hour <= unlockN, l.hour);
@@ -519,7 +526,7 @@ export default function CourseRoom({
                       <span className="flex-1 min-w-0">
                         <span className="block font-black text-gray-900 truncate">{l.titleTh}</span>
                         <span className="block text-xs text-gray-500 truncate">{l.titleEn}</span>
-                        {l.week && <span className="block text-[11px] font-bold text-[#003399]/70">สัปดาห์ที่ {l.week}{l.dateLabel ? ` · ${l.dateLabel}` : ""}{l.pairNote ? ` · ${l.pairNote}` : ""}</span>}
+                        {l.week && <span className="block text-[11px] font-bold text-[#003399]/70">{weekText(l)}</span>}
                       </span>
                       <span className="shrink-0 text-right">
                         {!open ? (
@@ -597,7 +604,7 @@ export default function CourseRoom({
         </button>
         <div className="mb-4">
           <span className="text-[11px] font-black bg-[#FFD700] text-[#003399] px-2 py-1 rounded-full">{L}ที่ {lesson.hour} · ตรงกับแบบเรียน</span>
-          {lesson.week && <span className="ml-2 text-[11px] font-bold text-gray-500">แผนเรียน: สัปดาห์ที่ {lesson.week}{lesson.dateLabel ? ` · ${lesson.dateLabel}` : ""}{lesson.pairNote ? ` · ${lesson.pairNote}` : ""}</span>}
+          {lesson.week && <span className="ml-2 text-[11px] font-bold text-gray-500">แผนเรียน: {weekText(lesson)}</span>}
           <h1 className="text-2xl font-black text-gray-900 mt-2">{lesson.titleTh}</h1>
           <p className="text-[#003399] font-bold">{lesson.titleEn}</p>
           <p className="text-sm text-gray-600 mt-2"><span className="font-bold">เป้าหมาย:</span> {lesson.goal}</p>

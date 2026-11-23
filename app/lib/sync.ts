@@ -153,13 +153,38 @@ export function saveLocalUnlock(email: string, u: unknown) {
   }
 }
 
-// วันเปิดบท = วันจันทร์ของสัปดาห์ในแผน + วันเรียนของห้อง (0 = จันทร์ ... 4 = ศุกร์)
-export function openDay(start: string | undefined, room: string | null | undefined, classDays?: Record<string, number>): string | null {
+// วันเปิดบท = วันจันทร์ของสัปดาห์ในแผน + วันเรียนของห้อง (0 = จันทร์ ... 4 = ศุกร์) + สัปดาห์ที่ห้องนั้นเลื่อน (v10.1 · extraWeeks)
+export function openDay(
+  start: string | undefined,
+  room: string | null | undefined,
+  classDays?: Record<string, number>,
+  extraWeeks = 0
+): string | null {
   if (!start) return null;
   const off = (room && classDays?.[room]) || 0;
   const [y, m, d] = start.split("-").map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + off));
+  const t = new Date(Date.UTC(y, m - 1, d + off + 7 * extraWeeks));
   return t.toISOString().slice(0, 10);
+}
+
+// ── v10.1 · เลื่อนวันเปิดบทรายห้อง ──
+// ตารางอยู่ในไฟล์คอร์ส (data/*.json → roomShift) รูปแบบ { "4/2": { "3": 1, "4": 1 } }
+//   = ห้อง 4/2 เปิดบทที่ 3 และ 4 ช้ากว่าปฏิทินกลาง 1 สัปดาห์ (เช่น สัปดาห์ที่ 3 ใช้ทำ Pretest จึงสอนบท 3 ในสัปดาห์ที่ 4)
+//   ห้อง/บทที่ไม่อยู่ในตาราง = ไม่เลื่อน (0) · ค่าติดลบ = เปิดเร็วขึ้น · ใช้ได้เฉพาะจำนวนเต็มสัปดาห์
+//   แก้การเลื่อนทีหลัง = แก้ตัวเลขในไฟล์ JSON ที่เดียว ไม่ต้องแก้โค้ด
+export type RoomShift = Record<string, Record<string, number>>;
+export function shiftWeeksOf(roomShift: RoomShift | undefined | null, room: string | null | undefined, no: number): number {
+  const w = room ? roomShift?.[room]?.[String(no)] : undefined;
+  return typeof w === "number" && Number.isFinite(w) ? Math.trunc(w) : 0;
+}
+// วันเปิดบท no ของห้อง room ตามคอร์สนี้ (รวมวันเรียนของห้อง + การเลื่อนรายห้อง)
+export function openDayOf(
+  course: { classDays?: Record<string, number>; roomShift?: RoomShift } | undefined | null,
+  start: string | undefined,
+  room: string | null | undefined,
+  no: number
+): string | null {
+  return openDay(start, room, course?.classDays, shiftWeeksOf(course?.roomShift, room, no));
 }
 const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const TH_DAY = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
@@ -173,4 +198,15 @@ export function thaiShort(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
   return `${TH_DAY_SHORT[wd]} ${d} ${TH_MONTH[m - 1]}`;
+}
+
+// ช่วงวันที่ของสัปดาห์เรียน (จันทร์–ศุกร์) เช่น "23–27 พ.ย." · "30 พ.ย.–4 ธ.ค." — ใช้เมื่อห้องเลื่อนสัปดาห์ (v10.1)
+export function weekRangeText(monday: string, extraWeeks = 0): string {
+  const [y, m, d] = monday.split("-").map(Number);
+  const a = new Date(Date.UTC(y, m - 1, d + 7 * extraWeeks));
+  const b = new Date(Date.UTC(y, m - 1, d + 7 * extraWeeks + 4));
+  const am = a.getUTCMonth(), bm = b.getUTCMonth();
+  return am === bm
+    ? `${a.getUTCDate()}–${b.getUTCDate()} ${TH_MONTH[am]}`
+    : `${a.getUTCDate()} ${TH_MONTH[am]}–${b.getUTCDate()} ${TH_MONTH[bm]}`;
 }

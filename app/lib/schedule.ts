@@ -1,6 +1,7 @@
 // app/lib/schedule.ts — ตารางเรียน (วันเปิดบท/ชุด) แบบเบา ใช้คำนวณ "งานค้าง" (13 พ.ย. 2569)
 //   สร้างจากไฟล์คอร์สฝั่งเซิร์ฟเวอร์ (/api/course?id=schedule) → ไม่ส่งโจทย์/เฉลยไปกับตารางนี้
 //   ไฟล์นี้ไม่ import firebase หรือรายชื่อนักเรียน — ใช้ได้ทั้งฝั่งเซิร์ฟเวอร์ หน้านักเรียน และหน้าครู
+import type { RoomShift } from "./sync";
 export type TrackKey = "decoder" | "decoder4" | "v300";
 export interface SchedItem {
   id: string;     // รหัสบท (b01 / m01) หรือเลขชุด ("1"–"12")
@@ -16,6 +17,7 @@ export interface SchedTrack {
   unit: string;           // คำเรียกหน่วย: บท / คาบ / ชุด
   grade: "4" | "6";
   classDays: Record<string, number>; // วันเรียนของแต่ละห้อง (0 = จันทร์ … 4 = ศุกร์)
+  roomShift?: RoomShift;             // v10.1: เลื่อนวันเปิดบทรายห้อง (สัปดาห์) — ไม่ระบุ = ไม่เลื่อน
   items: SchedItem[];
 }
 export interface Schedule {
@@ -23,7 +25,7 @@ export interface Schedule {
 }
 
 interface RawLesson { id: string; hour: number; titleTh?: string; start?: string }
-interface RawCourse { titleTh?: string; lessonWord?: string; classDays?: Record<string, number>; lessons: RawLesson[] }
+interface RawCourse { titleTh?: string; lessonWord?: string; classDays?: Record<string, number>; roomShift?: RoomShift; lessons: RawLesson[] }
 interface RawVocab { titleTh?: string; classDays?: Record<string, number>; weeks: { no: number; title?: string; start?: string }[] }
 
 export function buildSchedule(decoder: RawCourse, decoder4: RawCourse, vocab: RawVocab): Schedule {
@@ -31,9 +33,9 @@ export function buildSchedule(decoder: RawCourse, decoder4: RawCourse, vocab: Ra
     c.lessons.filter((l) => !!l.start).map((l) => ({ id: l.id, no: l.hour, title: l.titleTh || "", start: l.start! }));
   return {
     tracks: [
-      { key: "decoder", kind: "lesson", icon: "🧩", name: decoder.titleTh || "ถอดรหัสคำศัพท์", unit: decoder.lessonWord || "บท", grade: "6", classDays: decoder.classDays || {}, items: lessons(decoder) },
+      { key: "decoder", kind: "lesson", icon: "🧩", name: decoder.titleTh || "ถอดรหัสคำศัพท์", unit: decoder.lessonWord || "บท", grade: "6", classDays: decoder.classDays || {}, roomShift: decoder.roomShift || {}, items: lessons(decoder) },
       { key: "v300", kind: "set", icon: "📚", name: vocab.titleTh || "คำศัพท์แกน 120 คำ", unit: "ชุด", grade: "6", classDays: vocab.classDays || {}, items: vocab.weeks.filter((w) => !!w.start).map((w) => ({ id: String(w.no), no: w.no, title: w.title || "", start: w.start! })) },
-      { key: "decoder4", kind: "lesson", icon: "🧩", name: decoder4.titleTh || "ถอดรหัสคำศัพท์ ม.4", unit: decoder4.lessonWord || "คาบ", grade: "4", classDays: decoder4.classDays || {}, items: lessons(decoder4) },
+      { key: "decoder4", kind: "lesson", icon: "🧩", name: decoder4.titleTh || "ถอดรหัสคำศัพท์ ม.4", unit: decoder4.lessonWord || "คาบ", grade: "4", classDays: decoder4.classDays || {}, roomShift: decoder4.roomShift || {}, items: lessons(decoder4) },
     ],
   };
 }

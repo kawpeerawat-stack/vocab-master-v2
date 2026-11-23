@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────
 import { doneEarly, thaiDayOf } from "./early";
 import { gradeOf } from "./names";
-import { openDay, thaiShort } from "./sync";
+import { openDayOf, thaiShort } from "./sync";
 import type { Schedule, TrackKey } from "./schedule";
 
 export interface LessonLike {
@@ -70,7 +70,7 @@ export function computePending(sch: Schedule | null, inp: PendInput): PendItem[]
     if (t.grade !== g) continue;
     const unlockN = inp.unlock[t.key] || 0;
     for (const it of t.items) {
-      const open = openDay(it.start, inp.room, t.classDays);
+      const open = openDayOf(t, it.start, inp.room, it.no); // รวมการเลื่อนรายห้อง (v10.1)
       if (!open || open > inp.today) continue; // ยังไม่ถึงวันเปิด
       const unlocked = it.no <= unlockN;
       let state: PendState | null;
