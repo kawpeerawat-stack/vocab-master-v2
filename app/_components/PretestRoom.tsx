@@ -2,7 +2,7 @@
 // app/_components/PretestRoom.tsx — 📝 Pre-test ม.4 (ม.4 เท่านั้น · 13 พ.ย. 2569)
 //   ส่วนที่ 1: ข้อสอบหลัก 30 ข้อ 30 นาที (8 ทักษะตามข้อสอบจริง) · ส่วนที่ 2: วัดระดับคำศัพท์ 16 ข้อ 6 นาที (ทำต่อเลย หรือทำคาบหน้าก็ได้)
 //   ลำดับข้อสลับรายคน (ตามอีเมล) — คำตอบ/เวลา/ช่องที่กด เก็บตามดัชนีข้อ ไม่ขึ้นกับลำดับที่เห็น
-//   ไม่นับคะแนนเก็บ · ไม่เฉลยรายข้อ · นักเรียนเห็นเฉพาะกลุ่มของตัวเอง · ทำได้ครั้งเดียว (ครูกดให้ทำใหม่ได้)
+//   ไม่นับคะแนนเก็บ · ไม่เฉลยรายข้อ · นักเรียนเห็นเฉพาะระดับเริ่มต้นคำศัพท์ (ไม่เห็นกลุ่ม/คะแนน · v10.2) · ทำได้ครั้งเดียว (ครูกดให้ทำใหม่ได้)
 //   จับเวลารวมทั้งชุด (ย้อนกลับไปแก้คำตอบได้เหมือนสอบจริง) · หมดเวลา = ส่งอัตโนมัติ
 //   กล้อง: ใช้กล้องชุดเดียวกับหน้าเลือกห้อง · มีอะไรบังหน้า/เห็นมือถือ = ซ่อนโจทย์ + บันทึกให้ครูเห็น (ไม่ข้ามข้อ)
 //   ออกจากหน้าแอป = บันทึกจำนวนครั้งให้ครูเห็น · ผลเก็บในเครื่องก่อน แล้วส่งขึ้นระบบ (ส่งไม่ได้ = ลองใหม่เอง)
@@ -13,7 +13,6 @@ import {
   PRE_ITEMS,
   PRE_VOCAB,
   VOCAB_MS,
-  bandOf,
   decodePicks,
   emptyTrk,
   encodePicks,
@@ -587,26 +586,16 @@ export function PretestRoom({ email, onExit, shared }: { email: string; onExit: 
   }
 
   if (view === "done") {
-    const band = rec?.a ? bandOf(gradeMain(decodePicks(rec.a, PRE_ITEMS.length)).score) : null;
+    // v10.2 (28 พ.ย.): ไม่แสดงกลุ่ม (เสริมเข้ม/เสริม/ต่อยอด) ให้นักเรียนเห็นแล้ว — คะแนนรวมรายคนมีความคลาดเคลื่อนสูง (โดยเฉพาะ 4/2) จึงให้ครูใช้ฝั่งหน้าครูเท่านั้น
     const vr = rec?.v ? gradeVocab(decodePicks(rec.v, PRE_VOCAB.length)) : null;
-    const color = band?.id === "H" ? "text-emerald-800 bg-emerald-100" : band?.id === "M" ? "text-amber-800 bg-amber-100" : "text-sky-800 bg-sky-100";
     return (
       <div className="animate-fadeIn mt-2 space-y-4" data-pre-view="done">
         {back}
         <div className="rounded-2xl border-2 border-[#003399]/15 p-5 text-center bg-white">
           <p className="text-3xl mb-1">🎯</p>
           <p className="font-black text-gray-900 text-lg">ทำ Pre-test ครบแล้ว ขอบคุณค่ะ</p>
-          {band && (
-            <p className={`mt-3 inline-block rounded-full px-4 py-1.5 font-black ${color}`} data-pre-band={band.id}>
-              {band.th} · {band.en}
-            </p>
-          )}
-          <p className="mt-3 text-sm font-bold text-gray-600">
-            {band?.id === "H"
-              ? "พื้นฐานดีแล้ว ครูจะให้โจทย์ต่อยอดระดับข้อสอบจริง"
-              : band?.id === "M"
-                ? "พื้นฐานพอใช้ ครูจะเสริมเรื่องที่ยังพลาดบ่อยให้"
-                : "ไม่เป็นไรเลย ครูจะเริ่มเสริมจากพื้นฐานทีละขั้น ทุกคนพัฒนาได้"}
+          <p className="mt-3 text-sm font-bold text-gray-600" data-pre-donemsg>
+            ครูจะใช้ผลนี้วางแผนการสอนให้เหมาะกับห้องของเรา ทุกคนพัฒนาได้ทีละขั้น
           </p>
           {vr && (
             <p className="mt-3 text-sm font-black text-[#003399]" data-pre-tier={vr.start}>
