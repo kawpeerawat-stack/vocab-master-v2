@@ -1,5 +1,5 @@
 // app/lib/pendingData.ts — โหลดข้อมูลของนักเรียน "คนนี้" เพื่อคำนวณงานค้าง (หน้านักเรียน · 13 พ.ย. 2569)
-//   อ่านเฉพาะเอกสารของอีเมลที่เข้าอยู่ (students/{อีเมล}) + ข้อมูลในเครื่อง — ไม่อ่านข้อมูลของคนอื่น
+//   อ่านเอกสารของอีเมลที่เข้าอยู่ (students/{อีเมล}) + เอกสารอื่นของ "คนเดียวกัน" (v10.3 · person.ts จับคู่แบบรัดกุม ไม่อ่านของคนอื่น) + ข้อมูลในเครื่อง
 //   แสดงผลจากข้อมูลในเครื่องทันที แล้วรวมกับข้อมูลบนระบบเมื่ออ่านได้ (ไม่เขียนอะไรกลับ)
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "./firebase";
@@ -8,6 +8,7 @@ import { loadLocal } from "./vocab300";
 import { fetchJsonRetry } from "./fetchRetry";
 import { thaiDayOf } from "./early";
 import { loadLocalUnlock, serverNow, syncClock } from "./sync";
+import { findSiblingDocs, mergeUnlock } from "./person";
 import { computePending, type PendInput, type PendItem } from "./pending";
 import type { Schedule } from "./schedule";
 
@@ -68,15 +69,27 @@ export async function watchMyPending(
   email: string,
   room: string | null,
   onUpdate: (items: PendItem[], status: PendStatus) => void,
-  alive: () => boolean
+  alive: () => boolean,
+  name?: string
 ): Promise<void> {
   const [sch] = await Promise.all([loadSchedule(), syncClock()]);
   if (!alive()) return;
   const today = thaiDayOf(serverNow());
   const base = localInput(email, room, today);
   onUpdate(computePending(sch, base), "checking");
-  const r = await readMyDoc(email);
+  const [r, sib] = await Promise.all([readMyDoc(email), findSiblingDocs(email, name)]);
   if (!alive()) return;
   if (!r.ok) return onUpdate(computePending(sch, base), "offline");
-  onUpdate(computePending(sch, r.data ? withCloud(base, r.data) : base), "cloud");
+  // เอกสารของคนเดียวกัน (อีเมล/ชื่อพิมพ์ต่างกัน) รวมเข้าด้วย — ให้เห็นเท่ากับหลังบ้าน
+  let d: CloudDoc | null = r.data;
+  for (const s of sib.docs) {
+    const sd = s.data as CloudDoc;
+    const courses: Record<string, CourseProgress> = { ...(d?.courses || {}) };
+    for (const k of ["decoder", "decoder4"]) {
+      const c = sd.courses?.[k];
+      if (c) courses[k] = mergeCourseProgress(courses[k] || {}, c);
+    }
+    d = { ...(d || {}), courses, unlock: mergeUnlock(d?.unlock, sd.unlock) };
+  }
+  onUpdate(computePending(sch, d ? withCloud(base, d) : base), "cloud");
 }

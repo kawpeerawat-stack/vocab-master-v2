@@ -330,7 +330,7 @@ export default function Home() {
             )}
 
             {/* 13 พ.ย.: 📌 งานค้างของฉัน — เตือนบท/ชุดที่เลยวันเรียนของห้องแล้วแต่ยังไม่ผ่าน (เห็นเฉพาะของอีเมลนี้) */}
-            {camOk && email && <PendingBanner email={email} room={profile?.room ?? roomOf(studentName)} onGo={(t) => setSection(t === "v300" ? "VOCAB" : "DECODER")} />}
+            {camOk && email && <PendingBanner email={email} room={profile?.room ?? roomOf(studentName)} name={studentName} onGo={(t) => setSection(t === "v300" ? "VOCAB" : "DECODER")} />}
 
             {!camOk ? null : isM4 ? (
               /* ม.4 (อ31206) คาบเดี่ยว 45 นาที เรียนเฉพาะห้องถอดรหัสคำศัพท์ · ห้องคำศัพท์แกน 120 คำเป็นของ ม.6 (อ33102) */

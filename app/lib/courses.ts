@@ -12,6 +12,7 @@ import { fetchJsonRetry } from "./fetchRetry";
 import { doc, FieldPath, getDoc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { isPurgeRec, markPurgeSeen, purgeCourse, purgeSeenAt } from "./purge";
 import { saveLocalUnlock, serial, verifiedWrite, type RoomShift, type SyncIssue } from "./sync";
+import { findSiblingDocs, mergeUnlock } from "./person";
 import type { GuardStats } from "./guard";
 
 export { COURSE_REGISTRY, courseMeta } from "./courseRegistry";
@@ -231,10 +232,13 @@ export async function loadCourseProgressStatus(courseId: string, email: string, 
   if (!email || !db) return { progress: local, cloud: false };
   try {
     const ref = doc(db, "students", emailToId(email));
-    const snap = await withTimeout(getDoc(ref), 8000);
+    // v10.3: อ่านเอกสารของอีเมลที่เข้า + เอกสารอื่นของ "คนเดียวกัน" พร้อมกัน (หลังบ้านรวมให้อยู่แล้ว หน้านักเรียนต้องเห็นเท่ากัน)
+    const [snap, sib] = await Promise.all([withTimeout(getDoc(ref), 8000), findSiblingDocs(email, name)]);
     const data = snap.exists() ? snap.data() : undefined;
-    saveLocalUnlock(email, data?.unlock ?? {});
-    const cloud = (data?.courses?.[courseId] as CourseProgress | undefined) || {};
+    saveLocalUnlock(email, mergeUnlock(data?.unlock, ...sib.docs.map((d) => d.data.unlock)));
+    const own = (data?.courses?.[courseId] as CourseProgress | undefined) || {};
+    let cloud = own;
+    for (const d of sib.docs) cloud = mergeCourseProgress(cloud, (d.data.courses?.[courseId] as CourseProgress | undefined) || {});
     // 11 พ.ย.: ครูสั่งล้างผลที่ทำล่วงหน้า → ลบของเดิมในเครื่องนี้ด้วย (ครั้งเดียวต่อคำสั่ง)
     const purge = data?.purge;
     let base = local;
@@ -244,10 +248,10 @@ export async function loadCourseProgressStatus(courseId: string, email: string, 
     }
     const merged = mergeCourseProgress(base, cloud);
     saveLocalCourseProgress(courseId, email, merged);
-    // หาบทที่ในเครื่อง "ใหม่กว่า" คลาวด์
+    // หาบทที่ "เอกสารของอีเมลนี้" ยังตามหลัง (ในเครื่องใหม่กว่า หรืออีกเอกสารของคนเดียวกันมีมากกว่า) → เขียนเติมให้ (รวมแบบไม่ลดค่า)
     const behind: CourseProgress = {};
     for (const [id, m] of Object.entries(merged)) {
-      const c = cloud[id];
+      const c = own[id];
       if (!c || (c.lastAt ?? 0) < (m.lastAt ?? 0) || (!c.passed && m.passed) || (c.attempts ?? 0) < (m.attempts ?? 0)) behind[id] = m;
     }
     if (Object.keys(behind).length > 0) {
@@ -406,7 +410,7 @@ async function writeLessons(
               ...(name ? { name } : {}),
               email: email.trim().toLowerCase(),
               courses: { [courseId]: out },
-              courseActiveAt: Math.max(...Object.values(out).map((x) => x.lastAt ?? 0)),
+              courseActiveAt: Math.max(typeof snap.data()?.courseActiveAt === "number" ? snap.data()?.courseActiveAt : 0, ...Object.values(out).map((x) => x.lastAt ?? 0)),
               updatedAt: serverTimestamp(),
             },
             { mergeFields: fields }
@@ -417,6 +421,44 @@ async function writeLessons(
     if (r.ok) markPending(courseId, email, ids, false);
     return r;
   });
+}
+
+// v10.3 (หน้าครู 🔗 รวมบัญชี): เติมผลที่ผ่านแล้วของ "คนเดียวกัน" ลงเอกสารหนึ่งใบ — ธุรกรรมเดียว · ค่าที่ผ่านแล้วไม่ลด · ไม่สร้างเอกสารใหม่
+//   เขียนเฉพาะ: ช่องรายบทที่ระบุ + unlock ของคอร์ส (เมื่อมากกว่าเดิม) + email · ไม่แตะชื่อ/เวลาใช้งาน (updatedAt/courseActiveAt) จึงไม่ทำให้เอกสารดูเหมือนเพิ่งใช้งาน
+export async function healDoc(
+  courseId: string,
+  email: string,
+  lessons: CourseProgress,
+  unlockN: number
+): Promise<{ ok: true; wrote: number } | { ok: false; issue: SyncIssue }> {
+  if (!email || !db) return { ok: false, issue: "error" };
+  const ids = Object.keys(lessons);
+  if (!ids.length && !(unlockN > 0)) return { ok: true, wrote: 0 };
+  let wrote = 0;
+  const r = await serial(emailToId(email), () =>
+    verifiedWrite(() =>
+      runTransaction(db, async (tx) => {
+        const ref = doc(db, "students", emailToId(email));
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("no-doc"); // ไม่สร้างเอกสารใหม่จากหน้าครู
+        const data = snap.data();
+        const cloudAll = data?.courses?.[courseId] as CourseProgress | undefined;
+        const out: CourseProgress = {};
+        for (const id of ids) {
+          const m = mergeForWrite(cloudAll?.[id], lessons[id]);
+          const c = cloudAll?.[id];
+          if (!c || (["passed", "attempts", "best", "first", "firstAt", "passedAt", "lastAt"] as const).some((k) => m[k] !== c[k]) || !!m.early !== !!c.early) out[id] = m;
+        }
+        const curUnlock = typeof data?.unlock?.[courseId] === "number" ? data.unlock[courseId] : 0;
+        const setUnlock = unlockN > curUnlock;
+        const fields: (string | FieldPath)[] = ["email", ...Object.keys(out).map((id) => new FieldPath("courses", courseId, id)), ...(setUnlock ? [new FieldPath("unlock", courseId)] : [])];
+        wrote = Object.keys(out).length + (setUnlock ? 1 : 0);
+        if (!wrote) return;
+        tx.set(ref, { email: email.trim().toLowerCase(), ...(Object.keys(out).length ? { courses: { [courseId]: out } } : {}), ...(setUnlock ? { unlock: { [courseId]: unlockN } } : {}) }, { mergeFields: fields });
+      })
+    )
+  );
+  return r.ok ? { ok: true, wrote } : r;
 }
 
 // ส่งบทที่ค้างในเครื่องขึ้นระบบอีกครั้ง (ปุ่ม "ส่งอีกครั้ง" / ลองใหม่อัตโนมัติ)

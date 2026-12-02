@@ -12,20 +12,20 @@ import type { TrackKey } from "../lib/schedule";
 const MAX_SHOW = 5;
 const RETRY_MS = [6000, 15000, 40000]; // ลองอ่านระบบใหม่เอง 3 ครั้ง แล้วรอปุ่ม/เมื่อเน็ตกลับมา
 
-export function PendingBanner({ email, room, onGo }: { email: string; room: string | null; onGo: (track: TrackKey) => void }) {
+export function PendingBanner({ email, room, name, onGo }: { email: string; room: string | null; name?: string; onGo: (track: TrackKey) => void }) {
   const [view, setView] = useState<{ items: PendItem[] | null; st: PendStatus }>({ items: null, st: "checking" });
   const [tick, setTick] = useState(0);
   const tries = useRef(0);
   useEffect(() => {
     let alive = true;
-    watchMyPending(email, room, (it, st) => alive && setView({ items: it, st }), () => alive).catch((e) => {
+    watchMyPending(email, room, (it, st) => alive && setView({ items: it, st }), () => alive, name).catch((e) => {
       console.warn("pending:", e);
       if (alive) setView({ items: null, st: "offline" });
     });
     return () => {
       alive = false;
     };
-  }, [email, room, tick]);
+  }, [email, room, name, tick]);
 
   const st = view.st;
   useEffect(() => {

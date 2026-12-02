@@ -37,6 +37,7 @@ import VocabAdmin from "./_vocab/VocabAdmin";
 import { LivePanel, type LiveEntry } from "./_parts/LivePanel";
 import { CodeIssuer } from "./_parts/CodeIssuer";
 import { CamSettings } from "./_parts/CamSettings";
+import { AccountsPanel } from "./_parts/AccountsPanel";
 import { PendingPanel } from "./_parts/PendingPanel";
 import { BookletPanel } from "./_parts/BookletPanel";
 import { PretestPanel } from "./_parts/PretestPanel";
@@ -553,6 +554,7 @@ export default function AdminDashboard() {
         <LivePanel entries={liveEntries} />
         <CodeIssuer />
         <PendingPanel students={students} grade={grade} roomFilter={roomFilter} />
+        <AccountsPanel docs={students} />
         <BookletPanel students={students} grade={grade} roomFilter={roomFilter} />
         <PretestPanel students={students} grade={grade} roomFilter={roomFilter} />
         <CamSettings />
