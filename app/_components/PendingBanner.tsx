@@ -2,24 +2,66 @@
 // app/_components/PendingBanner.tsx — 📌 งานค้างของฉัน (หน้าเลือกห้อง · 13 พ.ย. 2569)
 //   แสดงบท 🧩 / ชุด 📚 ที่เลยวันเรียนของห้องตัวเองมาแล้วแต่ยังไม่ผ่าน เพื่อเตือนให้กลับมาทำให้เสร็จ
 //   เห็นเฉพาะข้อมูลของอีเมลที่เข้าอยู่ · ม.4 มีเฉพาะ 🧩 · ม.6 มี 🧩 และ 📚
-import { useEffect, useState } from "react";
-import { watchMyPending } from "../lib/pendingData";
+//   v10.3: บอก "รายการค้าง" เฉพาะเมื่ออ่านผลจากระบบสำเร็จแล้ว — ระหว่างตรวจ/อ่านระบบไม่ได้ จะไม่ลิสต์ค้างจากข้อมูลในเครื่องอย่างเดียว
+//          (เดิมเครื่องใหม่หรือเน็ตช้าจะขึ้นว่าค้างทั้งที่ผลบนระบบผ่านแล้ว) · ลองอ่านใหม่เองอัตโนมัติ + ปุ่มลองใหม่
+import { useEffect, useRef, useState } from "react";
+import { watchMyPending, type PendStatus } from "../lib/pendingData";
 import { STATE_TEXT, groupByTrack, type PendItem } from "../lib/pending";
 import type { TrackKey } from "../lib/schedule";
 
 const MAX_SHOW = 5;
+const RETRY_MS = [6000, 15000, 40000]; // ลองอ่านระบบใหม่เอง 3 ครั้ง แล้วรอปุ่ม/เมื่อเน็ตกลับมา
 
 export function PendingBanner({ email, room, onGo }: { email: string; room: string | null; onGo: (track: TrackKey) => void }) {
-  const [items, setItems] = useState<PendItem[] | null>(null);
+  const [view, setView] = useState<{ items: PendItem[] | null; st: PendStatus }>({ items: null, st: "checking" });
+  const [tick, setTick] = useState(0);
+  const tries = useRef(0);
   useEffect(() => {
     let alive = true;
-    watchMyPending(email, room, (it) => alive && setItems(it), () => alive).catch((e) => console.warn("pending:", e));
+    watchMyPending(email, room, (it, st) => alive && setView({ items: it, st }), () => alive).catch((e) => {
+      console.warn("pending:", e);
+      if (alive) setView({ items: null, st: "offline" });
+    });
     return () => {
       alive = false;
     };
-  }, [email, room]);
+  }, [email, room, tick]);
 
-  if (!items) return null;
+  const st = view.st;
+  useEffect(() => {
+    if (st === "cloud") tries.current = 0;
+    if (st !== "offline") return;
+    const d = RETRY_MS[tries.current];
+    const t = d === undefined ? undefined : setTimeout(() => { tries.current += 1; setTick((x) => x + 1); }, d);
+    const on = () => setTick((x) => x + 1);
+    window.addEventListener("online", on);
+    return () => {
+      if (t) clearTimeout(t);
+      window.removeEventListener("online", on);
+    };
+  }, [st, tick]);
+
+  if (st === "offline") {
+    return (
+      <div className="mb-4 rounded-2xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-left flex items-center gap-2" data-pending="offline">
+        <p className="flex-1 text-xs font-bold text-gray-600">
+          ⚠️ ตรวจงานค้างกับระบบไม่ได้ตอนนี้ (เน็ตช้าหรือหลุด) — <b>ผลที่ทำแล้วไม่หาย</b> ยังไม่ต้องกังวล
+        </p>
+        <button type="button" data-pending-retry="1" onClick={() => { tries.current = 0; setTick((x) => x + 1); }} className="shrink-0 px-3 py-1.5 rounded-lg bg-[#003399] text-white text-xs font-black">
+          ลองใหม่
+        </button>
+      </div>
+    );
+  }
+  if (!view.items) return null;
+  if (st === "checking") {
+    return (
+      <div className="mb-4 rounded-2xl border-2 border-gray-200 bg-gray-50 px-4 py-3 text-left" data-pending="checking">
+        <p className="text-xs font-bold text-gray-600">⏳ กำลังตรวจงานค้างกับระบบ…</p>
+      </div>
+    );
+  }
+  const items = view.items;
   const late = items.filter((i) => i.late);
   const today = items.filter((i) => !i.late);
 

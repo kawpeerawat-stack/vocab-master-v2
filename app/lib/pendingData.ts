@@ -35,17 +35,18 @@ function localInput(email: string, room: string | null, today: string): PendInpu
 }
 
 type CloudDoc = { courses?: Record<string, CourseProgress>; v300?: { sets?: Record<string, { day?: string; prev?: unknown }> }; unlock?: Record<string, number> };
-async function readMyDoc(email: string): Promise<CloudDoc | null> {
-  if (!email || !db) return null;
+// ok=false → อ่านระบบไม่สำเร็จ (ไม่ใช่ "ไม่มีข้อมูล") · ok=true + data=null → อ่านได้แต่ยังไม่มีเอกสาร (นักเรียนใหม่)
+async function readMyDoc(email: string): Promise<{ ok: boolean; data: CloudDoc | null }> {
+  if (!email || !db) return { ok: false, data: null };
   try {
     const snap = await Promise.race([
       getDoc(doc(db, "students", idOf(email))),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 6000)),
     ]);
-    return snap.exists() ? (snap.data() as CloudDoc) : null;
+    return { ok: true, data: snap.exists() ? (snap.data() as CloudDoc) : null };
   } catch (e) {
     console.warn("pending cloud:", e);
-    return null;
+    return { ok: false, data: null };
   }
 }
 
@@ -60,14 +61,22 @@ function withCloud(inp: PendInput, d: CloudDoc): PendInput {
   return { ...inp, lessons, unlock, sets: d.v300?.sets ? [...inp.sets, d.v300.sets] : inp.sets };
 }
 
-// onUpdate ถูกเรียก 1–2 ครั้ง: ครั้งแรกจากข้อมูลในเครื่อง · ครั้งที่สองหลังรวมกับข้อมูลบนระบบ (ถ้าอ่านได้)
-export async function watchMyPending(email: string, room: string | null, onUpdate: (items: PendItem[]) => void, alive: () => boolean): Promise<void> {
+// v10.3: สถานะการตรวจ — checking = ยังไม่ได้ผลจากระบบ (ห้ามบอกว่าค้าง) · cloud = รวมกับระบบแล้ว (เชื่อถือได้) · offline = อ่านระบบไม่สำเร็จ
+export type PendStatus = "checking" | "cloud" | "offline";
+// onUpdate ถูกเรียก 2 ครั้ง: ครั้งแรกจากข้อมูลในเครื่อง (status = checking) · ครั้งที่สองหลังอ่านระบบ (cloud หรือ offline)
+export async function watchMyPending(
+  email: string,
+  room: string | null,
+  onUpdate: (items: PendItem[], status: PendStatus) => void,
+  alive: () => boolean
+): Promise<void> {
   const [sch] = await Promise.all([loadSchedule(), syncClock()]);
   if (!alive()) return;
   const today = thaiDayOf(serverNow());
   const base = localInput(email, room, today);
-  onUpdate(computePending(sch, base));
-  const d = await readMyDoc(email);
-  if (!alive() || !d) return;
-  onUpdate(computePending(sch, withCloud(base, d)));
+  onUpdate(computePending(sch, base), "checking");
+  const r = await readMyDoc(email);
+  if (!alive()) return;
+  if (!r.ok) return onUpdate(computePending(sch, base), "offline");
+  onUpdate(computePending(sch, r.data ? withCloud(base, r.data) : base), "cloud");
 }

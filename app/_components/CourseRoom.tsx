@@ -17,7 +17,7 @@ import {
   CourseProgress,
   CourseQuestion,
   loadCourse,
-  loadCourseProgress,
+  loadCourseProgressStatus,
   loadLocalCourseProgress,
   hasPendingLessons,
   mergeLesson,
@@ -113,6 +113,8 @@ export default function CourseRoom({
   const [dayR, setDayR] = useState<DayRounds>({ a: 0, l: false, w: [] }); // v8.5: รอบที่ยกเลิกวันนี้
   const [stopMsg, setStopMsg] = useState("");
   const [saveState, setSaveState] = useState<SyncState>("idle");
+  const [cloudState, setCloudState] = useState<"loading" | "ok" | "failed">("loading"); // v10.3: อ่านผลจากระบบสำเร็จไหม
+  const [reload, setReload] = useState(0);
   const saving = saveState === "saving" || saveState === "slow";
   const [pending, setPending] = useState(() => hasPendingLessons(courseId, email)); // มีผลในเครื่องที่ยังไม่ขึ้นระบบ
   const [today, setToday] = useState(() => serverToday());
@@ -150,12 +152,6 @@ export default function CourseRoom({
     loadCourse(courseId)
       .then((c) => alive && setCourse(c))
       .catch(() => alive && setLoadError(true));
-    loadCourseProgress(courseId, email, name).then((p) => {
-      if (!alive) return;
-      setProgress((prev) => mergeProgressMaps(prev, p));
-      setUnlockN(loadLocalUnlock(email)[courseId] || 0);
-      setPending(hasPendingLessons(courseId, email));
-    });
     syncClock().then(async () => {
       if (!alive) return;
       setToday(serverToday());
@@ -170,6 +166,35 @@ export default function CourseRoom({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, email]);
+
+  // v10.3: โหลดผลจากระบบ แยกเป็นของตัวเอง — อ่านไม่สำเร็จจะบอกนักเรียน (เดิมเงียบ แล้วโชว์เฉพาะข้อมูลในเครื่องเหมือนเป็นข้อมูลทั้งหมด) + ลองใหม่เอง
+  useEffect(() => {
+    let alive = true;
+    loadCourseProgressStatus(courseId, email, name).then(({ progress: p, cloud }) => {
+      if (!alive) return;
+      setProgress((prev) => mergeProgressMaps(prev, p));
+      setUnlockN(loadLocalUnlock(email)[courseId] || 0);
+      setPending(hasPendingLessons(courseId, email));
+      setCloudState(cloud ? "ok" : "failed");
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId, email, reload]);
+  const cloudTries = useRef(0);
+  useEffect(() => {
+    if (cloudState === "ok") cloudTries.current = 0;
+    if (cloudState !== "failed") return;
+    const d = [6000, 15000, 40000][cloudTries.current];
+    const t = d === undefined ? undefined : setTimeout(() => { cloudTries.current += 1; setReload((x) => x + 1); }, d);
+    const on = () => setReload((x) => x + 1);
+    window.addEventListener("online", on);
+    return () => {
+      if (t) clearTimeout(t);
+      window.removeEventListener("online", on);
+    };
+  }, [cloudState, reload]);
 
   // ส่งผลที่ค้างในเครื่องขึ้นระบบอีกครั้ง (ปุ่ม / อัตโนมัติ)
   const resend = async () => {
@@ -479,6 +504,13 @@ export default function CourseRoom({
           </p>
           {course.classNote && <p className="text-[11px] font-bold text-[#FFD700] mt-1.5">🕙 {course.classNote}</p>}
         </div>
+
+        {cloudState === "failed" && (
+          <div className="rounded-2xl px-4 py-3 mb-4 text-xs font-bold flex items-center gap-2 bg-gray-50 border-2 border-gray-200 text-gray-700" data-cloud="failed">
+            <span className="flex-1">⚠️ ยังโหลดผลจากระบบไม่ได้ (เน็ตช้าหรือหลุด) — รายการด้านล่างอาจไม่ครบ <b>ผลที่ทำแล้วไม่หาย</b> ระบบจะลองใหม่ให้เอง</span>
+            <button type="button" data-cloud-retry="1" onClick={() => { cloudTries.current = 0; setReload((x) => x + 1); }} className="shrink-0 px-3 py-1.5 bg-[#003399] text-white rounded-xl font-black text-xs">ลองใหม่</button>
+          </div>
+        )}
 
         {pending || saveState === "ok" ? (
           <div className={`rounded-2xl px-4 py-3 mb-4 text-sm font-bold flex items-center gap-2 ${!pending ? "bg-emerald-50 text-emerald-800 border-2 border-emerald-200" : saving ? "bg-blue-50 text-[#003399]" : "bg-amber-50 text-amber-900 border-2 border-amber-300"}`}>

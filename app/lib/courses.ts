@@ -9,7 +9,7 @@
 
 import { db } from "./firebase";
 import { fetchJsonRetry } from "./fetchRetry";
-import { doc, FieldPath, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, FieldPath, getDoc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { isPurgeRec, markPurgeSeen, purgeCourse, purgeSeenAt } from "./purge";
 import { saveLocalUnlock, serial, verifiedWrite, type RoomShift, type SyncIssue } from "./sync";
 import type { GuardStats } from "./guard";
@@ -224,9 +224,10 @@ export function mergeCourseProgress(a: CourseProgress, b: CourseProgress): Cours
 
 // โหลดความก้าวหน้าของคอร์ส (คลาวด์ + เครื่อง)
 //   ถ้าในเครื่องมีผลที่ยังไม่ขึ้นคลาวด์ (เช่น ตอนส่งผลเน็ตหลุด) จะส่งขึ้นให้อัตโนมัติ เพื่อให้ครูเห็นครบ
-export async function loadCourseProgress(courseId: string, email: string, name?: string): Promise<CourseProgress> {
+//   v10.3: คืนด้วยว่า "อ่านจากระบบสำเร็จหรือไม่" (cloud) — หน้านักเรียนจะได้ไม่ทำเหมือนข้อมูลในเครื่องคือข้อมูลทั้งหมด
+export async function loadCourseProgressStatus(courseId: string, email: string, name?: string): Promise<{ progress: CourseProgress; cloud: boolean }> {
   const local = loadLocalCourseProgress(courseId, email);
-  if (!email || !db) return local;
+  if (!email || !db) return { progress: local, cloud: false };
   try {
     const ref = doc(db, "students", emailToId(email));
     const snap = await withTimeout(getDoc(ref), 8000);
@@ -251,11 +252,14 @@ export async function loadCourseProgress(courseId: string, email: string, name?:
     if (Object.keys(behind).length > 0) {
       void writeLessons(courseId, email, name, behind);
     }
-    return merged;
+    return { progress: merged, cloud: true };
   } catch (e) {
     console.error("loadCourseProgress error:", e);
-    return local;
+    return { progress: local, cloud: false };
   }
+}
+export async function loadCourseProgress(courseId: string, email: string, name?: string): Promise<CourseProgress> {
+  return (await loadCourseProgressStatus(courseId, email, name)).progress;
 }
 
 // บันทึกผล 1 รอบ (ทำครบทุกข้อแล้ว) — คืนความก้าวหน้าใหม่ของบทนั้น + สถานะการบันทึกขึ้นคลาวด์
@@ -364,7 +368,17 @@ function markPending(courseId: string, email: string, ids: string[], on: boolean
 }
 export const hasPendingLessons = (courseId: string, email: string) => loadPending(courseId, email).length > 0;
 
+// รวมผลบทที่จะส่ง กับค่าที่อยู่บนระบบ "ตอนเขียนจริง" (v10.3) — ค่าที่ผ่านแล้ว/จำนวนรอบ/คะแนนดีสุด ลดลงไม่ได้
+//   เดิม: ถ้าอ่านค่าบนระบบก่อนบันทึกไม่ทัน (เครื่องใหม่ + เน็ตช้า) ผลรอบใหม่ที่ไม่ผ่านจะแทนบทที่เคยผ่านบนระบบ
+export function mergeForWrite(cloud: LessonProgress | undefined, mine: LessonProgress): LessonProgress {
+  if (!cloud) return mine;
+  // ระบบมีเครื่องหมาย "ทำล่วงหน้า (ล้างแล้ว)" ถ้าฝั่งเราไม่มี → ติดไปด้วย (เหมือนที่การอ่านก่อนบันทึกจะทำให้)
+  const m = cloud.early && !mine.early ? { ...mine, early: cloud.early } : mine;
+  return mergeLesson(cloud, m) ?? mine;
+}
+
 // เขียนผลรายบทขึ้นระบบ (ส่งทีละครั้งต่อนักเรียน · เน็ตช้าไม่ตัดสินว่าล้มเหลวทันที)
+//   v10.3: อ่าน→รวม→เขียนในธุรกรรมเดียว (runTransaction) · อ่านระบบไม่ได้ = ไม่เขียน (ผลค้างในเครื่อง ส่งซ้ำทีหลัง)
 async function writeLessons(
   courseId: string,
   email: string,
@@ -377,18 +391,26 @@ async function writeLessons(
   // 9 พ.ย.: ระบุช่องรายบท (mergeFields) → บทที่ส่งถูกแทนทั้งก้อนบนระบบ ไม่มีค่าเก่าค้าง (เช่น ผลที่ทำล่วงหน้า)
   const fields: (string | FieldPath)[] = ["email", "courseActiveAt", "updatedAt", ...(name ? ["name"] : []), ...ids.map((id) => new FieldPath("courses", courseId, id))];
   return serial(emailToId(email), async () => {
-    const r = await verifiedWrite(() =>
-      setDoc(
-        doc(db, "students", emailToId(email)),
-        {
-          ...(name ? { name } : {}),
-          email: email.trim().toLowerCase(),
-          courses: { [courseId]: lessons },
-          courseActiveAt: Math.max(...Object.values(lessons).map((x) => x.lastAt ?? 0)),
-          updatedAt: serverTimestamp(),
-        },
-        { mergeFields: fields }
-      ),
+    const ref = doc(db, "students", emailToId(email));
+    const r = await verifiedWrite(
+      () =>
+        runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          const cloudAll = (snap.exists() ? snap.data()?.courses?.[courseId] : undefined) as CourseProgress | undefined;
+          const out: CourseProgress = {};
+          for (const id of ids) out[id] = mergeForWrite(cloudAll?.[id], lessons[id]);
+          tx.set(
+            ref,
+            {
+              ...(name ? { name } : {}),
+              email: email.trim().toLowerCase(),
+              courses: { [courseId]: out },
+              courseActiveAt: Math.max(...Object.values(out).map((x) => x.lastAt ?? 0)),
+              updatedAt: serverTimestamp(),
+            },
+            { mergeFields: fields }
+          );
+        }),
       onSlow
     );
     if (r.ok) markPending(courseId, email, ids, false);

@@ -84,3 +84,33 @@ export function validateProfile(p: { first: string; last: string; no: string; ro
   return e;
 }
 
+// ── (v10.3) ย้ายมาจาก roster.ts เพื่อให้หน้านักเรียนจับคู่ "คนเดียวกัน" ได้โดยไม่ต้องนำเข้ารายชื่อ ──
+// ชื่อแบบ normalise (ตัดคำนำหน้า/เลขที่/ห้อง/วรรณยุกต์) ใช้เทียบว่าเป็นคนเดียวกัน
+export function normName(s?: string): string {
+  return (s || "")
+    .replace(/(นางสาว|เด็กชาย|เด็กหญิง|นาย|นาง|ด\.ช\.|ด\.ญ\.|น\.ส\.|น\.ส(?=\s)|ด\.ช(?=\s)|ด\.ญ(?=\s))/g, "")
+    .replace(/no\.?\s*\d+|เลขที่\s*\d+|m\.?\s*[46]\s*\/\s*[1-9]|ม\.?\s*[46]\s*\/\s*[1-9]|[46]\s*\/\s*[1-9]/gi, "")
+    .replace(/[^ก-๙a-zA-Z]/g, "")
+    // 11 พ.ย.: พิมพ์คลาดเคลื่อนเล็กน้อยก็ยังจับคู่ได้ — ตัดวรรณยุกต์/ทัณฑฆาต และให้ ำ = า ("คำวัน" = "ค่าวัน")
+    .replace(/[\u0E48-\u0E4C]/g, "")
+    .replace(/\u0E33/g, "\u0E32")
+    .toLowerCase();
+}
+
+// ระยะแก้ไขตัวอักษร (เกิน max คืน max+1)
+export function lev(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
