@@ -27,7 +27,7 @@ import {
   applyEarly,
   type LessonProgress,
 } from "../lib/courses";
-import { doneEarly, doneGraced, thaiDayOf } from "../lib/early";
+import { judgeResult } from "../lib/judge";
 import { hoursNow, useSchoolHours } from "../lib/hours";
 import { HoursNote } from "./HoursNote";
 import { isIssue, issueText, loadLocalUnlock, openDayOf, serverToday, shiftWeeksOf, syncClock, thaiShort, weekRangeText, type SyncState } from "../lib/sync";
@@ -141,7 +141,7 @@ export default function CourseRoom({
     return applyEarly(rawProgress, (id, x) => {
       const l = byId.get(id);
       if (!l) return false;
-      return doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDayOf(course, l.start, room, l.hour), l.hour <= unlockN, l.hour);
+      return judgeResult(course, l.start, room, l.hour, x, l.hour <= unlockN) === "early";
     });
   }, [course, rawProgress, room, unlockN, extra]);
 
@@ -237,8 +237,12 @@ export default function CourseRoom({
     return `สัปดาห์ที่ ${l.week + sh}${range ? ` · ${range}` : ""}${l.pairNote ? ` · ${l.pairNote}` : ""}`;
   };
   // 11 พ.ย.: บท 1–2 ที่ทำไว้ก่อนวันเรียน → ผ่านแบบอนุโลม (ป้ายบนการ์ด)
-  const graceOf = (l: CourseLesson, p?: LessonProgress) =>
-    !extra && !!p?.passed && doneGraced(thaiDayOf(p.firstAt ?? p.passedAt ?? p.lastAt ?? 0), openOn(l), l.hour <= unlockN, l.hour);
+  //   v10.3: + ผลที่ทำตามตารางเดิมก่อนครูเลื่อนวันเปิด (legacy) → นับผ่านเช่นกัน
+  const graceOf = (l: CourseLesson, p?: LessonProgress): "graced" | "legacy" | null => {
+    if (extra || !p?.passed) return null;
+    const v = judgeResult(course, l.start, room, l.hour, p, l.hour <= unlockN);
+    return v === "graced" || v === "legacy" ? v : null;
+  };
   const isOpen = (l: CourseLesson) => {
     const d = openOn(l);
     return !d || d <= today || l.hour <= unlockN || (progress[l.id]?.attempts ?? 0) > 0;
@@ -566,7 +570,7 @@ export default function CourseRoom({
                         ) : p?.early && !(p.attempts > 0) ? (
                           <span className="text-[11px] font-black text-orange-700 bg-orange-100 px-2 py-1 rounded-full whitespace-nowrap" title="ทำไว้ก่อนวันเรียน ยังไม่ผ่านการเปิดกล้อง — ต้องทำใหม่">⏩ ทำใหม่พร้อมกล้อง</span>
                         ) : p?.passed ? (
-                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2 py-1 rounded-full whitespace-nowrap" title={graceOf(l, p) ? "ทำไว้ก่อนวันเรียน — สัปดาห์ที่ 1–2 อนุโลมให้นับผ่าน" : undefined}>✓ ผ่าน{graceOf(l, p) ? " · อนุโลม" : ""}</span>
+                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2 py-1 rounded-full whitespace-nowrap" title={graceOf(l, p) === "legacy" ? "ทำไว้ตามตารางเดิมก่อนครูเลื่อนวันเปิด — นับผ่าน ไม่ต้องทำใหม่" : graceOf(l, p) ? "ทำไว้ก่อนวันเรียน — สัปดาห์ที่ 1–2 อนุโลมให้นับผ่าน" : undefined}>✓ ผ่าน{graceOf(l, p) ? " · อนุโลม" : ""}</span>
                         ) : p && p.attempts > 0 ? (
                           <span className="text-[11px] font-black text-amber-700 bg-amber-100 px-2 py-1 rounded-full">
                             ดีสุด {p.best}/{p.total}

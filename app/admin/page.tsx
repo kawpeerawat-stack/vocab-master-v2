@@ -29,8 +29,7 @@ import {
   isFastAttempt,
   applyEarly,
 } from "../lib/courses";
-import { doneEarly, doneGraced, thaiDayOf } from "../lib/early";
-import { openDayOf } from "../lib/sync";
+import { judgeResult } from "../lib/judge";
 import { questionMap } from "../lib/pool";
 import { EXCUSED, GRADES, ROSTER, displayName, extractNo, fmtThaiTime, gradeOf, matchRoster, roomOf, rosterKey, typedMismatch } from "../lib/roster";
 import { CORE_NAME, CORE_PLAN, VCourse, VProgress, loadVocab300 } from "../lib/vocab300";
@@ -116,8 +115,8 @@ const fmtDur = (ms?: number) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.r
 type Status = "passed" | "tried" | "none";
 // early = ทำล่วงหน้าก่อนวันเรียนของห้อง (ไม่นับ · ⏩ ต้องทำใหม่พร้อมกล้อง) → นับเป็นยังไม่ทำ
 const statusOf = (p?: LessonProgress): Status => (p?.passed ? "passed" : p && p.attempts > 0 ? "tried" : "none");
-const GraceMark = () => (
-  <span data-grace="1" className="absolute -top-0.5 left-0 text-[9px] leading-none font-black text-sky-800 bg-sky-100 rounded px-0.5" aria-label="อนุโลม">อ</span>
+const GraceMark = ({ legacy }: { legacy?: boolean }) => (
+  <span data-grace="1" {...(legacy ? { "data-legacy": "1" } : {})} title={legacy ? "ทำตามตารางเดิมก่อนครูเลื่อนวันเปิด — นับผ่าน (v10.3)" : "ทำล่วงหน้าสัปดาห์ 1–2 — อนุโลมนับผ่าน"} className="absolute -top-0.5 left-0 text-[9px] leading-none font-black text-sky-800 bg-sky-100 rounded px-0.5" aria-label="อนุโลม">อ</span>
 );
 const EarlyMark = () => <span data-early="1" className="inline-flex w-7 h-7 rounded-lg bg-orange-100 text-orange-700 font-black items-center justify-center text-[11px] ring-1 ring-orange-300">⏩</span>;
 
@@ -252,7 +251,7 @@ export default function AdminDashboard() {
             ...r,
             progress: applyEarly(r.progress, (id, x) => {
               const l = byId.get(id);
-              return !!l && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), openDayOf(course, l.start, r.room, l.hour), l.hour <= r.unlock, l.hour);
+              return !!l && judgeResult(course, l.start, r.room, l.hour, x, l.hour <= r.unlock) === "early";
             }),
           }
         : r
@@ -264,8 +263,12 @@ export default function AdminDashboard() {
   const lessons = course?.lessons ?? [];
   const L = course?.lessonWord ?? "บท"; // ฉบับ ม.4 เรียกว่า "คาบ"
   // สัปดาห์ 1–2 ทำล่วงหน้า → อนุโลมนับผ่าน (ป้าย "อ")
-  const gracedCell = (r: { room: string | null; unlock: number }, l: { start?: string; hour: number }, p?: LessonProgress) =>
-    !!course && !!p && p.attempts > 0 && doneGraced(thaiDayOf(p.firstAt ?? p.passedAt ?? p.lastAt ?? 0), openDayOf(course, l.start, r.room, l.hour), l.hour <= r.unlock, l.hour);
+  //   v10.3: + ผลที่ทำตามตารางเดิมก่อนครูเลื่อนวันเปิด (legacy) ก็ติดป้าย "อ" เช่นกัน
+  const gracedCell = (r: { room: string | null; unlock: number }, l: { start?: string; hour: number }, p?: LessonProgress): "graced" | "legacy" | null => {
+    if (!course || !p || !(p.attempts > 0)) return null;
+    const v = judgeResult(course, l.start, r.room, l.hour, p, l.hour <= r.unlock);
+    return v === "graced" || v === "legacy" ? v : null;
+  };
   const shownLessons = weekSel ? lessons.filter((l) => (l.week ?? l.hour) === weekSel) : lessons;
   const qn = lessons[0]?.questions.length ?? 0;
   const passText = course?.passMin && course.passMin < qn ? `ถูก ${course.passMin}/${qn} ข้อขึ้นไป` : `ตอบถูกครบทุกข้อ (${qn}/${qn})`;
@@ -744,7 +747,7 @@ export default function AdminDashboard() {
                                   <td key={l.id} className="text-center px-0.5 py-1 relative" title={tip}>
                                     {fast && <span className="absolute -top-0.5 right-0 text-[10px]" aria-label="ทำเร็วผิดปกติ">⚡</span>}
                                     <GuardMark g={p} />
-                                    {gracedCell(r, l, p) && <GraceMark />}
+                                    {gracedCell(r, l, p) && <GraceMark legacy={gracedCell(r, l, p) === "legacy"} />}
                                     {p?.early && !(p.attempts > 0) ? (
                                       <EarlyMark />
                                     ) : st === "passed" ? (
@@ -819,7 +822,7 @@ export default function AdminDashboard() {
                                   >
                                     {g?.fast && <span className="absolute -top-0.5 right-0 text-[10px]" aria-label="ทำเร็วผิดปกติ">⚡</span>}
                                     <GuardMark g={p} />
-                                    {gracedCell(r, l, p) && <GraceMark />}
+                                    {gracedCell(r, l, p) && <GraceMark legacy={gracedCell(r, l, p) === "legacy"} />}
                                     {p?.early && !(p.attempts > 0) ? (
                                       <EarlyMark />
                                     ) : p && g ? (

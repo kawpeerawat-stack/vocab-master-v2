@@ -1,7 +1,8 @@
 // app/admin/_parts/purgeScan.ts — ตรวจหา + ล้างผลที่ทำล่วงหน้า (สัปดาห์ 3 ขึ้นไป) · ใช้เฉพาะหน้าครู
 import { FieldPath, deleteField, doc, updateDoc, type Firestore } from "firebase/firestore";
 import { db } from "../../lib/firebase";
-import { GRACE_UNTIL, doneEarly, thaiDayOf } from "../../lib/early";
+import { GRACE_UNTIL, doneEarly } from "../../lib/early";
+import { judgeResult } from "../../lib/judge";
 import { openDay, openDayOf } from "../../lib/sync";
 import { matchRoster, roomOf } from "../../lib/roster";
 import { computeStats, passedCount, type VCourse, type VProgress } from "../../lib/vocab300";
@@ -85,7 +86,7 @@ export function scanEarly(docs: ScanDoc[], vocab: VCourse, courses: Record<strin
         const od = openDayOf(course, l.start, room, l.hour); // รวมการเลื่อนรายห้อง (v10.1)
         if (!od) continue;
         const fresh = x.attempts > 0;
-        if ((x.early && !fresh) || (fresh && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), od, false, l.hour))) {
+        if ((x.early && !fresh) || (fresh && judgeResult(course, l.start, room, l.hour, x, false) === "early")) {
           (lessons[cid] ||= []).push(l.id);
           lessonList.push({ course: cid, hour: l.hour });
         } else if (x.early) {

@@ -7,7 +7,8 @@
 //   • late = เลยวันเปิดมาแล้ว ≥ 1 วัน (ค้างจริง) · ไม่ late = เปิดวันนี้ (ยังอยู่ในกำหนด)
 // ไฟล์นี้ไม่ import รายชื่อนักเรียน (ไม่ให้รายชื่อไปอยู่ในหน้านักเรียน)
 // ─────────────────────────────────────────────────────────────
-import { doneEarly, thaiDayOf } from "./early";
+import { doneEarly } from "./early";
+import { judgeResult } from "./judge";
 import { gradeOf } from "./names";
 import { openDayOf, thaiShort } from "./sync";
 import type { Schedule, TrackKey } from "./schedule";
@@ -77,7 +78,7 @@ export function computePending(sch: Schedule | null, inp: PendInput): PendItem[]
       if (t.kind === "lesson") {
         const x = inp.lessons[t.key]?.[it.id];
         const attempted = (x?.attempts ?? 0) > 0;
-        const early = !!x && attempted && doneEarly(thaiDayOf(x.firstAt ?? x.passedAt ?? x.lastAt ?? 0), open, unlocked, it.no);
+        const early = !!x && attempted && judgeResult(t, it.start, inp.room, it.no, x, unlocked) === "early";
         if (x?.passed && !early) state = null;
         else state = early || (!!x?.early && !attempted) ? "early" : attempted ? "tried" : "none";
       } else {

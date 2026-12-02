@@ -62,6 +62,7 @@ export interface Course {
   classNote?: string; // วิธีใช้ในคาบ (แสดงบนการ์ดความก้าวหน้า)
   gradeBy?: "first" | "best"; // สมุดคะแนนใช้คะแนนรอบแรกหรือคะแนนดีที่สุด (ไม่ระบุ = ดีที่สุด)
   classDays?: Record<string, number>; // วันเรียนของแต่ละห้องนับจากวันจันทร์ (0–4) — บทเปิดเมื่อถึงวันเรียนของห้องในสัปดาห์นั้น
+  roomShiftFrom?: Record<string, string>; // v10.3: เวลา (ISO) ที่ตารางเลื่อนของห้องนั้นขึ้นระบบจริง — ผลที่ทำก่อนเวลานี้ตัดสินด้วยตารางเดิม
   roomShift?: RoomShift; // v10.1: ห้องไหนเปิดบทไหนช้า/เร็วกว่าปฏิทินกลางกี่สัปดาห์ เช่น { "4/2": { "3": 1 } } (ไม่ระบุ = ไม่เลื่อน)
   units: { no: number; title: string; code?: string }[]; // code = ภาค A / B / C / D ในแบบเรียน
   lessons: CourseLesson[];
