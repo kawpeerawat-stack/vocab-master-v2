@@ -12,13 +12,17 @@
 //             · มือถือใหญ่ (≥ PHONE_MIN_AREA ของภาพ = อยู่ใกล้กล้อง) หรือแตะขอบภาพ (กำลังยกเข้ามาในกรอบ) ทุกขนาด → นับ 1 ครั้ง (onCover kind = "phone")
 //             · มือถือเล็กอยู่กลางภาพ (น่าจะเป็นของเพื่อนด้านหลัง) → ไม่ข้ามข้อ บันทึก "📱ไกล" ให้ครูเห็น (onFar)
 //           เครื่องช้ามาก / โหลดไม่ได้ → ปิดชั้นนี้ ใช้ชั้น 1–2 ต่อ
+//   ชั้น 4 (v10.4 · 2 ธ.ค.): ตรวจ "แถบดำ" บน–ล่าง (หรือซ้าย–ขวา) ในภาพกล้อง — กล้องเสมือน (เช่น OBS) ที่ซ่อนกล้องซ้อนไว้ในแถบดำ
+//           ตรวจจากภาพดิบ (app/lib/letterbox.ts) ไม่พึ่งตัวตรวจใบหน้า/มือถือ · โหมดตั้งที่ /admin (camSettings.getBarsMode):
+//           off = ไม่ตรวจ · log = บันทึกให้ครูดูอย่างเดียว (ค่าเริ่มต้น) · enforce = ก่อนเริ่มรอบ: เริ่มไม่ได้ · ระหว่างรอบ: นับเป็นการบังหน้า (ข้ามข้อ + ซ่อนโจทย์จนแถบหาย)
 //   ประมวลผลในเครื่องเท่านั้น · ไม่เก็บ ไม่ส่งภาพ · ไม่ใช้ไมโครโฟน · ปิดกล้องเมื่อเลิกใช้
 // ─────────────────────────────────────────────────────────────
 import { useCallback, useEffect, useRef, useState } from "react";
 import { redeemCode } from "../lib/teacherCode";
 import { liftCap, ROUND_CAP } from "../lib/rounds";
 import { serverNow, syncClock } from "../lib/sync";
-import { getCoverMs, refreshCamSettings } from "../lib/camSettings";
+import { getBarsMode, getCoverMs, refreshCamSettings } from "../lib/camSettings";
+import { BARS_W, detectBars, lumaFromRGBA, virtualCamName, type BarsResult } from "../lib/letterbox";
 import { describeCamError, shouldRetrySimple } from "../lib/camHelp";
 import { CamHelp } from "./CamHelp";
 
@@ -41,14 +45,19 @@ const PHONE_CLEAR = 2;                // ไม่เห็นมือถือ
 const PHONE_GAP_MS = 250;             // ~3–4 ภาพ/วินาที (แอป Grammar 300)
 const PHONE_SLOW_MS = 1200;           // เฉลี่ยช้ากว่านี้ต่อภาพ = เครื่องช้าเกินไป → ปิดชั้นนี้
 const TASKS = "/mediapipe/tasks";
+// ── ชั้น 4: แถบดำ ──
+const BARS_GAP_MS = 200;              // สุ่มภาพตรวจแถบดำไม่ถี่กว่านี้ (~5 ภาพ/วินาที ระหว่างทำข้อ)
+export const BARS_HITS = 6;           // เจอแถบดำกี่ครั้งติดกันจึงนับ (≈ 1.2–2.4 วินาที · กันภาพกระตุก/ภาพแรกยังไม่นิ่ง)
+const BARS_CLEAR = 3;                 // ไม่เจอกี่ครั้งติดกัน = แถบหายแล้ว
+const BARS0 = { bars: 0, barsMs: 0, barsHits: 0, barsMiss: 0, barsT: 0, tickAt: 0, barsCounted: false, devName: "" };
 export type PhoneState = "off" | "loading" | "ready" | "slow" | "error";
 export type CoverKind = "face" | "phone";
 type PhoneSeen = "near" | "far" | null;
 const TW = 24, TH = 12; // ขนาดภาพย่อบริเวณตา–หน้าผาก (ใช้เทียบเท่านั้น ไม่เก็บ)
 
 export type CamStatus = "off" | "loading" | "calib" | "ready" | "denied" | "error";
-// เหตุที่ "ไม่ผ่าน": ไม่พบใบหน้า · เห็นหน้าแต่ตา–หน้าผากถูกบัง · กล้อง/ท่านั่งขยับไม่นิ่ง (ผ่อนผันหมดเวลาแล้ว)
-export type FaceReason = "noface" | "covered" | "moving" | null;
+// เหตุที่ "ไม่ผ่าน": ไม่พบใบหน้า · เห็นหน้าแต่ตา–หน้าผากถูกบัง · กล้อง/ท่านั่งขยับไม่นิ่ง (ผ่อนผันหมดเวลาแล้ว) · ภาพกล้องมีแถบดำ (โหมดบังคับเท่านั้น)
+export type FaceReason = "noface" | "covered" | "moving" | "bars" | null;
 // คำแนะนำก่อนเริ่ม (แสดงตอนเทียบหน้า): ไม่พบหน้า · มืด · แสงจ้า · ไกล · ใกล้ · ไม่อยู่กลางภาพ · กล้องเอียง
 export type CamTip = "noface" | "dark" | "bright" | "far" | "near" | "offcenter" | "tilt";
 type Geo = { cx: number; cy: number; size: number; roll: number }; // ตำแหน่ง/ขนาด/การเอียงของใบหน้าในภาพ (สัดส่วนของภาพ · องศา)
@@ -92,6 +101,24 @@ function loadScript(src: string, loaded: () => boolean = () => !!window.FaceDete
   });
 }
 const now = () => Date.now();
+
+// ย่อภาพกล้อง (ภาพดิบทั้งภาพ รวมแถบดำ) แล้วตรวจแถบดำ — ไม่เก็บภาพ · คืน null ถ้ายังไม่มีภาพ/อ่านภาพไม่ได้
+function sampleBars(video: HTMLVideoElement, c: { cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D }): BarsResult | null {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh || video.readyState < 2) return null;
+  const w = BARS_W, h = Math.max(24, Math.min(192, Math.round((BARS_W * vh) / vw)));
+  try {
+    if (c.cv.width !== w || c.cv.height !== h) {
+      c.cv.width = w;
+      c.cv.height = h;
+    }
+    c.ctx.imageSmoothingEnabled = false; // ไม่เบลอ — ให้แถบดำดิจิทัลยังเรียบสนิท ส่วนภาพจริงยังมี noise ตามธรรมชาติ
+    c.ctx.drawImage(video, 0, 0, w, h);
+    return detectBars(lumaFromRGBA(c.ctx.getImageData(0, 0, w, h).data, w, h), w, h);
+  } catch {
+    return null;
+  }
+}
 
 // ภาพย่อบริเวณตา–หน้าผาก แบบปรับค่าเฉลี่ย/ความต่างแสงแล้ว
 // 12 พ.ย.: ตัดภาพตาม "ตำแหน่งตาสองข้าง" (หมุนให้แนวตาอยู่ระดับเดียวกัน · ขนาดตามระยะห่างตา) แทนกรอบหน้า
@@ -227,7 +254,8 @@ function classifyPhone(r: ReturnType<ObjDet["detectForVideo"]>, vw: number, vh: 
   return far ? "far" : null;
 }
 
-export interface CamCounts { covers: number; coverMs: number; phones: number; phonesFar: number; phoneState: PhoneState }
+// bars/barsMs = จำนวนครั้ง/เวลารวม (ms) ที่ภาพกล้องมีแถบดำระหว่างทำข้อ · devName = ชื่ออุปกรณ์กล้องที่เข้าข่ายกล้องเสมือน (ว่าง = ไม่เข้าข่าย)
+export interface CamCounts { covers: number; coverMs: number; phones: number; phonesFar: number; phoneState: PhoneState; bars: number; barsMs: number; devName: string }
 
 // active = เปิดกล้องอยู่ · armed = กำลังทำข้อ (นับการบัง) · onCover คืน true ถ้าหน้าจอข้ามข้อไปแล้ว
 export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolean | void, onFar?: () => void) {
@@ -242,6 +270,9 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
   const [faceReason, setFaceReason] = useState<FaceReason>(null); // เหตุที่ไม่ผ่านตอนนี้ (ใช้เลือกข้อความ)
   const [adjusting, setAdjusting] = useState(false); // ขยับกล้อง/ท่านั่งเปลี่ยน แต่ยังเห็นหน้า → กำลังเทียบหน้าใหม่ (ยังไม่นับบัง)
   const [tips, setTips] = useState<CamTip[]>([]); // คำแนะนำก่อนเริ่ม (อัปเดตเฉพาะตอนยังไม่เริ่มทำข้อ)
+  const [bars, setBars] = useState(false); // v10.4: ภาพกล้องมีแถบดำอยู่ตอนนี้ (นิ่งแล้ว · ทุกโหมดที่ไม่ใช่ off)
+  const [barsBlock, setBarsBlock] = useState(false); // = bars + โหมดบังคับ → เริ่มรอบไม่ได้ / นับเป็นการบังหน้า
+  const barsCv = useRef<{ cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null); // กล่องภาพที่นักเรียนเห็น (เปลี่ยนตามหน้า)
   // ภาพต้นทางสำหรับตรวจจับ (9 พ.ย.): วิดีโอซ่อนที่อยู่ตลอด (หน้าเลือกห้อง) — เปลี่ยนหน้าแล้วการตรวจไม่สะดุด
   const sourceRef = useRef<HTMLVideoElement | null>(null);
@@ -255,7 +286,7 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
   const calibGeo = useRef<Geo[]>([]);
   // ภาพอ้างอิงของตา–หน้าผาก: refs[0] = ตอนเทียบหน้า (หรือเทียบใหม่หลังขยับกล้อง) · ที่เหลือ = ภาพล่าสุดที่ยังคล้ายกัน (ตามแสง/ท่านั่งที่ค่อย ๆ เปลี่ยน)
   const ap = useRef({ refs: [] as Float32Array[], baseSd: 0, good: null as Geo | null, goodSince: 0, lastAdd: 0, mv: null as null | { since: number; anchor: Geo; stableSince: number; buf: Thumb[] } });
-  const st = useRef({ armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: 0, phones: 0, farHits: 0, farMiss: 0, farFired: false, phonesFar: 0, phoneState: "off" as PhoneState });
+  const st = useRef({ armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: 0, phones: 0, farHits: 0, farMiss: 0, farFired: false, phonesFar: 0, phoneState: "off" as PhoneState, ...BARS0 });
   const phoneRun = useRef(0); // รอบการทำงานของตัวตรวจมือถือ (เปลี่ยนเลข = หยุดรอบเก่า)
   // หน้าจอเปลี่ยน (กติกา → ทำข้อ) แล้วกล่องวิดีโอถูกสร้างใหม่ → ต่อภาพกล้องเข้าไปใหม่
   const setSource = useCallback((el: HTMLVideoElement | null) => {
@@ -286,6 +317,10 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
     phoneRun.current++;
     setPhone(false);
     setPhoneFar(false);
+    setBars(false);
+    setBarsBlock(false);
+    st.current.barsHits = 0;
+    st.current.barsMiss = 0;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -330,6 +365,29 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
     let geo: Geo | null = null;
     let th: Thumb | null = null;
     const v = vid();
+    // ชั้น 4: ตรวจแถบดำจากภาพดิบ (ไม่ขึ้นกับว่าเจอใบหน้าหรือไม่) · โหมด off = ไม่ทำอะไรเลย
+    const barsMode = getBarsMode();
+    if (barsMode === "off") {
+      s.barsHits = 0;
+      s.barsMiss = 0;
+    } else if (v && t - s.barsT >= BARS_GAP_MS) {
+      s.barsT = t;
+      if (!barsCv.current) {
+        const cv = document.createElement("canvas");
+        const bctx = cv.getContext("2d", { willReadFrequently: true });
+        if (bctx) barsCv.current = { cv, ctx: bctx };
+      }
+      const b = barsCv.current ? sampleBars(v, barsCv.current) : null;
+      if (b) {
+        if (b.bars) {
+          s.barsHits++;
+          s.barsMiss = 0;
+        } else {
+          s.barsMiss++;
+          if (s.barsMiss >= BARS_CLEAR) s.barsHits = 0;
+        }
+      }
+    }
     if (d && v) {
       if (!ctxRef.current) {
         const c = document.createElement("canvas");
@@ -407,6 +465,26 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
         }
       }
     }
+    // สรุปผลแถบดำ: บันทึก (นับ 1 ครั้งต่อช่วง + เวลารวม · เฉพาะระหว่างทำข้อ) · โหมดบังคับ → ถือว่า "ไม่ผ่าน" เหมือนบังหน้า (ใช้ตัวจับเวลา/ข้ามข้อ/โล่ซ่อนโจทย์เดิม)
+    const dt = s.tickAt ? Math.min(500, t - s.tickAt) : 0;
+    s.tickAt = t;
+    const barsNow = barsMode !== "off" && s.barsHits >= BARS_HITS;
+    if (barsNow) {
+      if (s.armed) {
+        s.barsMs += dt;
+        if (!s.barsCounted) {
+          s.barsCounted = true;
+          s.bars++;
+        }
+      }
+      if (barsMode === "enforce") {
+        ok = false;
+        reason = "bars";
+        adj = false;
+      }
+    } else if (s.barsHits === 0) s.barsCounted = false;
+    setBars(barsNow);
+    setBarsBlock(barsNow && barsMode === "enforce");
     if (ok) {
       if (s.fired && s.missStart) s.coverMs += t - s.missStart; // จบช่วงที่ถูกบัง
       s.lastSeen = t;
@@ -535,7 +613,9 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
     setFaceReason(null);
     setAdjusting(false);
     setTips([]);
-    st.current = { armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: PHONE_CLEAR, phones: 0, farHits: 0, farMiss: PHONE_CLEAR, farFired: false, phonesFar: 0, phoneState: "off" };
+    st.current = { armed: false, missStart: 0, fired: false, lastSeen: 0, covers: 0, coverMs: 0, gotResult: false, faceOk: true, phoneHits: 0, phoneMiss: PHONE_CLEAR, phones: 0, farHits: 0, farMiss: PHONE_CLEAR, farFired: false, phonesFar: 0, phoneState: "off", ...BARS0 };
+    setBars(false);
+    setBarsBlock(false);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setErrorDetail("NoMediaDevices"); // กล่องแก้ปัญหากล้อง (CamHelp) แยกเบราว์เซอร์ในแอป / ไม่ใช่ https / เบราว์เซอร์เก่า
       setStatus("denied");
@@ -552,6 +632,11 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
       streamRef.current = stream;
+      try {
+        st.current.devName = virtualCamName(stream.getVideoTracks()[0]?.label); // ชื่อกล้องเข้าข่ายกล้องเสมือน → บันทึกให้ครูดู (ไม่ใช้ตัดสิน)
+      } catch {
+        /* ไม่เป็นไร */
+      }
       const v = vid();
       if (!v) throw new Error("no video element");
       // กล่องภาพที่นักเรียนเห็น (ถ้าแยกจากภาพต้นทาง)
@@ -634,14 +719,20 @@ export function useCameraGuard(onCover?: (ms: number, kind: CoverKind) => boolea
   const arm = useCallback((on: boolean) => {
     st.current.armed = on;
   }, []);
-  const counts = useCallback((): CamCounts => ({ covers: st.current.covers, coverMs: st.current.coverMs, phones: st.current.phones, phonesFar: st.current.phonesFar, phoneState: st.current.phoneState }), []);
+  const counts = useCallback(
+    (): CamCounts => ({ covers: st.current.covers, coverMs: st.current.coverMs, phones: st.current.phones, phonesFar: st.current.phonesFar, phoneState: st.current.phoneState, bars: st.current.bars, barsMs: st.current.barsMs, devName: st.current.devName }),
+    []
+  );
   const resetCounts = useCallback(() => {
     st.current.covers = 0;
     st.current.coverMs = 0;
     st.current.phones = 0;
     st.current.phonesFar = 0;
+    st.current.bars = 0;
+    st.current.barsMs = 0;
+    st.current.barsCounted = false; // แถบที่ค้างอยู่ตั้งแต่ก่อนเริ่มรอบ จะนับเป็น 1 ครั้งของรอบนี้ทันทีที่เริ่มทำข้อ
   }, []);
-  return { status, visible, missMs, calibrated, faceReason, adjusting, tips, phone, phoneFar, phoneState, errorDetail, setVideo, setSource, start, stop, arm, counts, resetCounts };
+  return { status, visible, missMs, calibrated, faceReason, adjusting, tips, phone, phoneFar, phoneState, errorDetail, bars, barsBlock, setVideo, setSource, start, stop, arm, counts, resetCounts };
 }
 
 export type CamGuard = ReturnType<typeof useCameraGuard>;
@@ -689,13 +780,13 @@ function SourceVideo({ setSource }: { setSource: (el: HTMLVideoElement | null) =
 }
 // กล่องภาพกล้อง (แสดงให้นักเรียนเห็นตัวเอง) — floating = มุมขวาล่างระหว่างทำข้อ
 export function CamBox({ cam, floating }: { cam: CamGuard; floating?: boolean }) {
-  return <CamView status={cam.status} visible={cam.visible} missMs={cam.missMs} phone={cam.phone} phoneFar={cam.phoneFar} reason={cam.faceReason} adjusting={cam.adjusting} setVideo={cam.setVideo} floating={floating} />;
+  return <CamView status={cam.status} visible={cam.visible} missMs={cam.missMs} phone={cam.phone} phoneFar={cam.phoneFar} reason={cam.faceReason} adjusting={cam.adjusting} bars={cam.bars} setVideo={cam.setVideo} floating={floating} />;
 }
-function CamView({ status, visible, missMs, phone, phoneFar, reason, adjusting, setVideo, floating }: { status: CamStatus; visible: boolean; missMs: number; phone: boolean; phoneFar?: boolean; reason?: FaceReason; adjusting?: boolean; setVideo: (el: HTMLVideoElement | null) => void; floating?: boolean }) {
+function CamView({ status, visible, missMs, phone, phoneFar, reason, adjusting, bars, setVideo, floating }: { status: CamStatus; visible: boolean; missMs: number; phone: boolean; phoneFar?: boolean; reason?: FaceReason; adjusting?: boolean; bars?: boolean; setVideo: (el: HTMLVideoElement | null) => void; floating?: boolean }) {
   const ready = status === "ready" || status === "calib";
   const color = !ready ? "#9ca3af" : visible && !phone ? "#10b981" : "#f43f5e";
   return (
-    <div className={floating ? "fixed bottom-4 right-4 z-30 w-24" : "w-full max-w-[220px] mx-auto"}>
+    <div className={floating ? "fixed bottom-4 right-4 z-30 w-24" : "w-full max-w-[220px] mx-auto"} data-bars={bars ? "1" : "0"}>
       <div className="relative rounded-2xl overflow-hidden border-4 bg-black" style={{ borderColor: color }}>
         <video ref={setVideo} playsInline muted className="w-full block" style={{ transform: "scaleX(-1)" }} />
       </div>
@@ -710,6 +801,8 @@ function CamView({ status, visible, missMs, phone, phoneFar, reason, adjusting, 
           <span className="text-rose-600">● ไม่พบใบหน้า {(missMs / 1000).toFixed(1)} วิ</span>
         ) : reason === "moving" ? (
           <span className="text-rose-600">● กล้องขยับ {(missMs / 1000).toFixed(1)} วิ</span>
+        ) : reason === "bars" ? (
+          <span className="text-rose-600" data-cam-bars="1">● ภาพกล้องมีแถบดำ {(missMs / 1000).toFixed(1)} วิ</span>
         ) : (
           <span className="text-rose-600">● มีอะไรบังหน้า {(missMs / 1000).toFixed(1)} วิ</span>
         )}
@@ -818,6 +911,47 @@ export function CamChooser({
   const [codeMsg, setCodeMsg] = useState("");
   const [codeBusy, setCodeBusy] = useState(false);
   const camView = required || want;
+  // ทางออกเมื่อกล้องใช้ไม่ได้จริง: ต้องใช้กล้องทุกคน → ให้ครูกรอกรหัส · ไม่บังคับ → ทำแบบไม่ใช้กล้องได้เอง (ใช้ซ้ำกับกรณีภาพกล้องมีแถบดำในโหมดบังคับ)
+  const noCamFallback = () =>
+    required ? (
+    <div className="rounded-xl border-2 border-gray-200 p-3 space-y-2" data-nocam-code="1">
+      <p className="text-xs font-bold text-gray-700">เครื่องนี้เปิดกล้องไม่ได้จริง? <b>ยกมือเรียกครู</b> — ครูจะมาตรวจเครื่องและบอกรหัสของห้อง (ใช้ได้ภายในคาบ) (ทำแบบจับเวลา {noCamRule} · ครูเห็น 🚫)</p>
+      <div className="flex gap-2">
+        <input
+          inputMode="numeric"
+          maxLength={6}
+          value={code}
+          onChange={(e) => {
+            setCode(e.target.value.replace(/\D/g, ""));
+            setCodeMsg("");
+          }}
+          placeholder="รหัสครู 6 หลัก"
+          aria-label="รหัสครู"
+          className="flex-1 min-w-0 border-2 border-gray-200 rounded-xl px-3 py-2 font-black tracking-widest text-center"
+        />
+        <button
+          type="button"
+          disabled={codeBusy}
+          onClick={async () => {
+            setCodeBusy(true);
+            await syncClock(); // ใช้เวลาของเซิร์ฟเวอร์ (นาฬิกามือถือผิดก็ไม่เป็นไร)
+            const r = redeemCode("nocam", room, code, serverNow());
+            setCodeBusy(false);
+            if (r.result === "ok") onStart("camfail");
+            else setCodeMsg(r.result === "noroom" ? "ไม่พบห้องของคุณ — ออกจากระบบแล้วกรอกชั้นเรียนใหม่ หรือแจ้งครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
+          }}
+          className="shrink-0 px-4 py-2 bg-gray-700 text-white font-black rounded-xl disabled:opacity-50"
+        >
+          ยืนยัน
+        </button>
+      </div>
+      {codeMsg && <p className="text-xs font-bold text-rose-600" data-code-msg="1">{codeMsg}</p>}
+    </div>
+  ) : (
+    <button type="button" onClick={() => onStart("camfail")} className="w-full py-3 bg-gray-100 text-gray-700 font-black rounded-2xl">
+      ทำแบบไม่ใช้กล้อง ({noCamRule}) · ครูจะเห็นว่ากล้องใช้ไม่ได้
+    </button>
+  );
   const card = (on: boolean, icon: string, title: string, rule: string) => (
     <button
       type="button"
@@ -862,7 +996,7 @@ export function CamChooser({
       )}
       {note && <p className="text-[11px] font-bold text-amber-800 bg-amber-50 rounded-xl px-3 py-2">{note}</p>}
       <p className="text-[11px] text-gray-500 leading-relaxed">
-        🔒 กล้องใช้ดูว่า “ยังเห็นใบหน้า (จมูกขึ้นไป)” และ “มีมือถือเครื่องอื่นในภาพ” หรือไม่เท่านั้น — ประมวลผลในเครื่องนี้ <b>ไม่บันทึก ไม่ส่งภาพ ไม่ใช้ไมโครโฟน</b> · ครูเห็นแค่จำนวนครั้ง · ปิดกล้องทันทีเมื่อทำจบ
+        🔒 กล้องใช้ดูว่า “ยังเห็นใบหน้า (จมูกขึ้นไป)” “มีมือถือเครื่องอื่นในภาพ” และ “ภาพกล้องเต็มกรอบ (ไม่มีแถบดำ)” หรือไม่เท่านั้น — ประมวลผลในเครื่องนี้ <b>ไม่บันทึก ไม่ส่งภาพ ไม่ใช้ไมโครโฟน</b> · ครูเห็นแค่จำนวนครั้ง · ปิดกล้องทันทีเมื่อทำจบ
       </p>
       {camView ? (
         <div className="space-y-2">
@@ -884,7 +1018,22 @@ export function CamChooser({
           {st === "ready" && cam.phone && <p className="text-center text-sm font-bold text-rose-700 bg-rose-50 rounded-xl p-2" data-phone-block="1">📱 กล้องเห็นมือถืออีกเครื่อง — วางให้พ้นกล้องก่อนเริ่ม</p>}
           {st === "ready" && cam.phoneState === "ready" && !cam.phone && <p className="text-center text-[11px] font-bold text-gray-400">✓ ตัวตรวจมือถือพร้อม</p>}
           {st === "ready" && (cam.phoneState === "error" || cam.phoneState === "slow") && <p className="text-center text-[11px] font-bold text-gray-400">เครื่องนี้ใช้ตัวตรวจมือถือไม่ได้ — ตรวจเฉพาะใบหน้า</p>}
-          {st === "ready" && cam.phoneState !== "loading" && !cam.phone && (
+          {/* v10.4: ภาพกล้องมีแถบดำ (โหมดบังคับเท่านั้น — โหมดบันทึกอย่างเดียวไม่แสดงอะไรให้นักเรียน) */}
+          {st === "ready" && cam.barsBlock && (
+            <div className="space-y-2" data-bars-block="1">
+              <div className="rounded-xl border-2 border-rose-200 bg-rose-50 p-3 text-xs font-bold text-rose-800 leading-relaxed">
+                <p className="font-black text-sm">🎞️ ภาพจากกล้องมีแถบดำ (บน–ล่าง หรือซ้าย–ขวา) — ระบบเห็นภาพไม่เต็มกรอบ จึงยังเริ่มรอบนี้ไม่ได้</p>
+                <ul className="list-disc pl-4 mt-1 space-y-0.5">
+                  <li>ใช้กล้องปกติของเครื่อง (กล้องหน้า/เว็บแคม) — ไม่ใช้กล้องเสมือน</li>
+                  <li>ปิดโปรแกรมที่ส่งภาพกล้องหรือแต่งภาพ เช่น OBS, ManyCam, Snap Camera, DroidCam</li>
+                  <li>แล้วกด “ลองเปิดกล้องอีกครั้ง” หรือรีเฟรชหน้านี้</li>
+                </ul>
+              </div>
+              <button type="button" onClick={() => { cam.stop(); void cam.start(); }} className="w-full py-3 bg-white border-2 border-[#003399] text-[#003399] font-black rounded-2xl">ลองเปิดกล้องอีกครั้ง</button>
+              {noCamFallback()}
+            </div>
+          )}
+          {st === "ready" && cam.phoneState !== "loading" && !cam.phone && !cam.barsBlock && (
             <button type="button" onClick={() => onStart("cam")} className="w-full py-4 bg-[#003399] text-[#FFD700] font-black rounded-2xl shadow-xl text-lg">
               ✓ เทียบหน้าแล้ว · {startLabel} →
             </button>
@@ -893,45 +1042,7 @@ export function CamChooser({
             <div className="space-y-2">
               <CamHelp status={st} detail={cam.errorDetail} />
               <button type="button" onClick={() => void cam.start()} className="w-full py-3 bg-white border-2 border-[#003399] text-[#003399] font-black rounded-2xl">ลองเปิดกล้องอีกครั้ง</button>
-              {required ? (
-                <div className="rounded-xl border-2 border-gray-200 p-3 space-y-2" data-nocam-code="1">
-                  <p className="text-xs font-bold text-gray-700">เครื่องนี้เปิดกล้องไม่ได้จริง? <b>ยกมือเรียกครู</b> — ครูจะมาตรวจเครื่องและบอกรหัสของห้อง (ใช้ได้ภายในคาบ) (ทำแบบจับเวลา {noCamRule} · ครูเห็น 🚫)</p>
-                  <div className="flex gap-2">
-                    <input
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={code}
-                      onChange={(e) => {
-                        setCode(e.target.value.replace(/\D/g, ""));
-                        setCodeMsg("");
-                      }}
-                      placeholder="รหัสครู 6 หลัก"
-                      aria-label="รหัสครู"
-                      className="flex-1 min-w-0 border-2 border-gray-200 rounded-xl px-3 py-2 font-black tracking-widest text-center"
-                    />
-                    <button
-                      type="button"
-                      disabled={codeBusy}
-                      onClick={async () => {
-                        setCodeBusy(true);
-                        await syncClock(); // ใช้เวลาของเซิร์ฟเวอร์ (นาฬิกามือถือผิดก็ไม่เป็นไร)
-                        const r = redeemCode("nocam", room, code, serverNow());
-                        setCodeBusy(false);
-                        if (r.result === "ok") onStart("camfail");
-                        else setCodeMsg(r.result === "noroom" ? "ไม่พบห้องของคุณ — ออกจากระบบแล้วกรอกชั้นเรียนใหม่ หรือแจ้งครู" : r.result === "locked" ? `กรอกผิดหลายครั้ง ล็อกไว้ ${Math.ceil((r.lockMs ?? 0) / 60000)} นาที` : `รหัสไม่ถูกต้องหรือหมดอายุ (เหลือ ${r.left ?? 0} ครั้งก่อนล็อก)`);
-                      }}
-                      className="shrink-0 px-4 py-2 bg-gray-700 text-white font-black rounded-xl disabled:opacity-50"
-                    >
-                      ยืนยัน
-                    </button>
-                  </div>
-                  {codeMsg && <p className="text-xs font-bold text-rose-600" data-code-msg="1">{codeMsg}</p>}
-                </div>
-              ) : (
-                <button type="button" onClick={() => onStart("camfail")} className="w-full py-3 bg-gray-100 text-gray-700 font-black rounded-2xl">
-                  ทำแบบไม่ใช้กล้อง ({noCamRule}) · ครูจะเห็นว่ากล้องใช้ไม่ได้
-                </button>
-              )}
+              {noCamFallback()}
             </div>
           )}
         </div>
@@ -966,10 +1077,11 @@ export function TimerBar({ left, limit }: { left: number; limit: number }) {
 // และระหว่างที่เห็นมือถือในกล้อง
 export const isCovered = (cam: { status: CamStatus; visible: boolean; missMs: number; phone?: boolean }) =>
   cam.status === "ready" && (!!cam.phone || (!cam.visible && cam.missMs >= getCoverMs()));
-const SHIELD_FACE: Record<"noface" | "covered" | "moving", [string, string]> = {
+const SHIELD_FACE: Record<"noface" | "covered" | "moving" | "bars", [string, string]> = {
   noface: ["ไม่พบใบหน้าในกล้อง", "ขยับให้เห็นหน้า (ตา–จมูก–ปาก) อยู่กลางภาพ แล้วมองหน้าจอ · ถ้าขยับกล้อง ให้วางให้นิ่ง"],
   covered: ["มีอะไรบังใบหน้า (ตา–หน้าผาก)", "เอามือ/สิ่งของ/ผมที่ปรกตาออก แล้วมองหน้าจอ"],
   moving: ["กล้องขยับอยู่", "วางเครื่องให้นิ่ง ให้เห็นหน้าอยู่กลางภาพ นิ่งสัก 1–2 วินาที ระบบจะเทียบหน้าใหม่เอง"],
+  bars: ["ภาพกล้องมีแถบดำ (ภาพไม่เต็มกรอบ)", "ใช้กล้องปกติของเครื่อง ปิดโปรแกรมกล้องเสมือน/ตกแต่งภาพ (เช่น OBS, ManyCam) · ถ้ากล้องเครื่องนี้มีแถบดำเองจริง ๆ ให้ยกมือเรียกครู"],
 };
 export function CoverShield({ phone, reason }: { phone?: boolean; reason?: FaceReason }) {
   const [head, hint] = SHIELD_FACE[reason ?? "covered"];

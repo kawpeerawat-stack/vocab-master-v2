@@ -430,7 +430,7 @@ export default function CourseRoom({
         ? {
             guard: guard.stats(all.filter((a) => a.voided).length, mode),
             qt: qTimes.current,
-            cam: { mode: roundCam, covers: cam.counts().covers, coverMs: cam.counts().coverMs, timeouts: timeoutsRef.current, phones: cam.counts().phones, phonesFar: cam.counts().phonesFar, pd: cam.counts().phoneState },
+            cam: { mode: roundCam, covers: cam.counts().covers, coverMs: cam.counts().coverMs, timeouts: timeoutsRef.current, phones: cam.counts().phones, phonesFar: cam.counts().phonesFar, pd: cam.counts().phoneState, bars: cam.counts().bars, barsMs: cam.counts().barsMs, devName: cam.counts().devName },
           }
         : {}),
       onSlow: () => setSaveState("slow"),

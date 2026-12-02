@@ -557,7 +557,7 @@ export default function AdminDashboard() {
         <AccountsPanel docs={students} />
         <BookletPanel students={students} grade={grade} roomFilter={roomFilter} />
         <PretestPanel students={students} grade={grade} roomFilter={roomFilter} />
-        <CamSettings />
+        <CamSettings docs={allStudents} />
         <StudentManager docs={allStudents} />
         <PurgeEarly docs={allStudents} />
         <LegacyPanel students={students} />

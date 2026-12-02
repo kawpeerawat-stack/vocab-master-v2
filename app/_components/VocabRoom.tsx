@@ -823,7 +823,7 @@ export default function VocabRoom({ email, name, onExit, shared, extra = false }
         ...p,
         sets: {
           ...p.sets,
-          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, ...(g.splits ? { gsp: g.splits } : {}), ...(g.fm ? { gfm: Math.round(g.fm / 1000), gfe: g.fe ?? 0 } : {}), cm: roundCam, gc: cc.covers, gca: cc.coverMs, gt: timeoutsRef.current, ...(roundCam === "cam" ? { gp: cc.phones, gpf: cc.phonesFar, gpd: cc.phoneState } : {}) },
+          [String(k)]: { ...p.sets![String(k)], gl: g.leaves, ga: g.awayMs, gb: g.blurs, gv: g.voided, gm: g.mode, ...(g.splits ? { gsp: g.splits } : {}), ...(g.fm ? { gfm: Math.round(g.fm / 1000), gfe: g.fe ?? 0 } : {}), cm: roundCam, gc: cc.covers, gca: cc.coverMs, gt: timeoutsRef.current, ...(roundCam === "cam" ? { gp: cc.phones, gpf: cc.phonesFar, gpd: cc.phoneState, gx: cc.bars, ...(cc.bars ? { gxa: Math.round(cc.barsMs) } : {}), ...(cc.devName ? { gdn: cc.devName.slice(0, 40) } : {}) } : {}) },
         },
       };
     }

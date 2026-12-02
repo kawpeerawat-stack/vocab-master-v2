@@ -12,10 +12,10 @@ import { deleteField, doc, setDoc, updateDoc } from "firebase/firestore";
 import { GUARD_FLAG_AT, fmtAway } from "../../lib/guard";
 
 // ── ระบบกัน AI + กล้องกันกล้องซ้อน ──
-//   gl = ออกจากหน้า/หน้าต่างบัง · gc = มีอะไรบังใบหน้า (กล้อง) · gp = พบมือถือในกล้อง · gpd = ตัวตรวจมือถือทำงานไหม · cm = ใช้กล้องหรือไม่ · pm = ผ่านด้วยรอบแบบไหน
+//   gl = ออกจากหน้า/หน้าต่างบัง · gc = มีอะไรบังใบหน้า (กล้อง) · gp = พบมือถือในกล้อง · gx = ภาพกล้องมีแถบดำ (v10.4 · บันทึกอย่างเดียวจนกว่าครูเปลี่ยนเป็นบังคับ) · gdn = ชื่อกล้องที่เข้าข่ายกล้องเสมือน · gpd = ตัวตรวจมือถือทำงานไหม · cm = ใช้กล้องหรือไม่ · pm = ผ่านด้วยรอบแบบไหน
 export interface GuardInfo {
   gl?: number; ga?: number; gb?: number; gv?: number; gm?: "log" | "enforce"; gsp?: number; gfm?: number; gfe?: number;
-  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; gt?: number; gp?: number; gpf?: number; gpd?: string; pm?: "cam" | "nocam" | "camfail";
+  cm?: "cam" | "nocam" | "camfail"; gc?: number; gca?: number; gt?: number; gp?: number; gpf?: number; gpd?: string; gx?: number; gxa?: number; gdn?: string; pm?: "cam" | "nocam" | "camfail";
 }
 export const CM_TH: Record<string, string> = { cam: "📷 ใช้กล้อง", nocam: "🚫 ไม่ใช้กล้อง", camfail: "⚠️ เลือกกล้องแต่กล้องใช้ไม่ได้" };
 // gl รวมครั้งที่แบ่งจอไว้แล้ว (แบ่งจอนับเป็นการออกจากหน้า 1 ครั้ง) · gfm (เสียโฟกัสสะสม) บันทึกอย่างเดียว ไม่นับเป็นเหตุการณ์
@@ -27,6 +27,8 @@ export function guardTip(g?: GuardInfo | null): string {
   if (g.cm) parts.push(CM_TH[g.cm]);
   if (g.cm === "cam") parts.push(`มีอะไรบังใบหน้า ${g.gc ?? 0} ครั้ง${g.gca ? ` (รวม ${fmtAway(g.gca)})` : ""}`);
   if (g.cm === "cam" && g.gpd !== undefined) parts.push(g.gpd === "ready" ? `พบมือถือในกล้อง ${g.gp ?? 0} ครั้ง${g.gpf ? ` · มือถือไกล ๆ ${g.gpf} ครั้ง (ไม่ข้ามข้อ)` : ""}` : `ตรวจมือถือไม่ได้ (${g.gpd === "slow" ? "เครื่องช้า" : g.gpd === "loading" ? "ยังโหลดไม่เสร็จ" : "เครื่องไม่รองรับ"})`);
+  if (g.cm === "cam" && g.gx) parts.push(`🎞️ ภาพกล้องมีแถบดำ ${g.gx} ครั้ง${g.gxa ? ` (รวม ${fmtAway(g.gxa)})` : ""}`);
+  if (g.cm === "cam" && g.gdn) parts.push(`กล้องที่ใช้: ${g.gdn} (เข้าข่ายกล้องเสมือน)`);
   if (g.cm && g.cm !== "cam") parts.push(`หมดเวลา ${g.gt ?? 0} ข้อ`);
   if (g.gb) parts.push(`เสียโฟกัสสั้น ๆ ${g.gb} ครั้ง`);
   if (g.gsp) parts.push(`📐 แบ่งจอ/หน้าต่างไม่เต็มจอ ${g.gsp} ครั้ง`);
@@ -35,10 +37,11 @@ export function guardTip(g?: GuardInfo | null): string {
   else if (g.gm) parts.push("ช่วงทดลอง ไม่หักคะแนน");
   return `\n${isFlagged(g) ? "🚩 " : ""}รอบแรก: ${parts.join(" · ")}${g.pm ? `\nผ่านด้วยรอบ: ${CM_TH[g.pm]}` : ""}`;
 }
-// สัญลักษณ์มุมซ้ายบนของช่อง: 🚩 = รวม 3 ครั้งขึ้นไป · 📱n = พบมือถือ n ครั้ง · 📷n = ถูกบังหน้า n ครั้ง · ↗n = ออกจากหน้า n ครั้ง · 🚫 = ไม่ใช้กล้อง
+// สัญลักษณ์มุมซ้ายบนของช่อง: 🚩 = รวม 3 ครั้งขึ้นไป · 📱n = พบมือถือ n ครั้ง · 🎞️n = ภาพกล้องมีแถบดำ n ครั้ง · 📷n = ถูกบังหน้า n ครั้ง · ↗n = ออกจากหน้า n ครั้ง · 🚫 = ไม่ใช้กล้อง
 export function GuardMark({ g }: { g?: GuardInfo | null }) {
   if (!g) return null;
   const ev = guardEvents(g);
+  if (ev === 0 && (g.gx ?? 0) > 0) return <span className="absolute -top-1 left-0 text-[9px] font-black text-violet-700" aria-label={`ภาพกล้องมีแถบดำ ${g.gx} ครั้ง`}>🎞️{g.gx}</span>;
   if (ev === 0) {
     return g.cm === "nocam" || g.cm === "camfail" ? (
       <span className="absolute -top-1 left-0 text-[8px]" aria-label={CM_TH[g.cm]}>{g.cm === "nocam" ? "🚫" : "⚠️"}</span>
@@ -47,6 +50,7 @@ export function GuardMark({ g }: { g?: GuardInfo | null }) {
   if (isFlagged(g)) return <span className="absolute -top-0.5 left-0 text-[10px]" aria-label="ออกจากหน้า/บังหน้าบ่อย">🚩</span>;
   if ((g.gsp ?? 0) > 0) return <span className="absolute -top-1 left-0 text-[9px] font-black text-rose-600" aria-label={`แบ่งจอ ${g.gsp} ครั้ง`}>📐{g.gsp}</span>;
   if ((g.gp ?? 0) > 0) return <span className="absolute -top-1 left-0 text-[9px] font-black text-rose-600" aria-label={`พบมือถือ ${g.gp} ครั้ง`}>📱{g.gp}</span>;
+  if ((g.gx ?? 0) > 0 && !(g.gc ?? 0)) return <span className="absolute -top-1 left-0 text-[9px] font-black text-violet-700" aria-label={`ภาพกล้องมีแถบดำ ${g.gx} ครั้ง`}>🎞️{g.gx}</span>;
   return (g.gc ?? 0) > 0 ? (
     <span className="absolute -top-1 left-0 text-[9px] font-black text-rose-600" aria-label={`บังใบหน้า ${g.gc} ครั้ง`}>📷{g.gc}</span>
   ) : (
