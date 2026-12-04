@@ -256,6 +256,8 @@ export function passNeed(total: number, o: { mode: GuardMode; guarded: boolean; 
 //   9 พ.ย. (บ่าย): ครูให้ใช้กล้อง 100% และจับเวลาทุกคน ข้อละ 45 วินาที (เดิม: เฉพาะไม่ใช้กล้อง 20 วิ / ข้อยาว 25)
 //   หมดเวลา = ข้ามข้อ · ปิดช่อง "อ่านโจทย์ให้ AI ในเครื่องอื่นที่อยู่นอกกล้องฟัง"
 export const Q_TIME_MS = 45000;
+// v10.6 · ข้อ Cloze ช่องที่ 1 ต้องอ่านบทอ่านทั้งก้อนก่อน จึงให้ 90 วินาที (ช่อง 2–3 ใช้ 45 วินาทีตามปกติ)
+export const CLOZE_FIRST_MS = 90000;
 export const Q_TIME_LONG_EXTRA = 0;
 export const Q_LONG_CHARS = 120;
 export const qTimeLimit = (text: string) => Q_TIME_MS + (text.replace(/\*\*|<[^>]+>/g, "").length > Q_LONG_CHARS ? Q_TIME_LONG_EXTRA : 0);

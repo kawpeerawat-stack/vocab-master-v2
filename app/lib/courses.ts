@@ -27,7 +27,14 @@ export interface CourseQuestion {
   answer: number;     // index ของตัวเลือกที่ถูก (ก่อนสลับ)
   hint?: string;
   explain?: string;
+  // v10.6 · ข้อ Cloze (type "cloze") — แตกมาจาก ClozeSet ตอนสุ่มรอบ: passage = บทอ่านทั้งชุด (มี [[1]] [[2]] [[3]] ตรงช่องว่าง) · blank = ช่องที่ถามอยู่ (เริ่ม 1) · set = ไอดีชุด
+  passage?: string;
+  blank?: number;
+  set?: string;
 }
+// v10.6 · ชุด Cloze: บทอ่านสั้น 1 บท มี 3 ช่อง (ตั๋วออก 15 ข้อ = 12 ข้อเดิม + 1 ชุดนี้ท้ายตั๋ว) · ตัวเลือก 4 ข้อ ตรงข้อสอบจริง
+export interface ClozeBlank { options: string[]; answer: number; hint?: string; explain?: string }
+export interface ClozeSet { id: string; passage: string; blanks: ClozeBlank[] }
 export interface RecapExample { word: string; th: string }
 export interface RecapPart { part: string; kind: string; meaning: string; examples: RecapExample[] }
 // คำศัพท์ประจำบท (ตรงกับตารางพับในแบบเรียน) — n = จำนวนฉบับข้อสอบที่พบคำนี้, core = อยู่ในคำแกน 120 คำ
@@ -50,6 +57,8 @@ export interface CourseLesson {
   questions: CourseQuestion[];
   // คลังโจทย์ใหม่ (v8.7) — คำศัพท์เดิม ประโยคใหม่ · ทุกรอบสุ่ม questions.length ข้อ
   pool?: CourseQuestion[];
+  // ชุด Cloze (v10.6) — ไม่มี/ไม่ถูกต้อง = ตั๋วออกเหมือนเดิมทุกอย่าง
+  cloze?: ClozeSet[];
 }
 export interface Course {
   id: string;

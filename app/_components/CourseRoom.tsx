@@ -31,11 +31,12 @@ import { judgeResult } from "../lib/judge";
 import { hoursNow, useSchoolHours } from "../lib/hours";
 import { HoursNote } from "./HoursNote";
 import { isIssue, issueText, loadLocalUnlock, openDayOf, serverToday, shiftWeeksOf, syncClock, thaiShort, weekRangeText, type SyncState } from "../lib/sync";
-import { camMode, GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, passNeed, qTimeLimit, Q_TIME_MS, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
+import { camMode, GUARD_FLAG_AT, guardMode, noCopyProps, noticeText, passNeed, qTimeLimit, CLOZE_FIRST_MS, Q_TIME_MS, useLeaveGuard, useQuestionTimer, type CamMode } from "../lib/guard";
 import { CamBox, CamChooser, camSkipText, CoverShield, isCovered, loadCamChoice, RoundCapPanel, saveCamChoice, SplitShield, TimerBar, useRoomCamera, type SharedCam } from "./CamGuard";
 import { capReached, readDay, ROUND_CAP, roundAbandon, roundBegin, roundEnd, roundSweep, roundsSync, type DayRounds } from "../lib/rounds";
 import { roomOf } from "../lib/names";
-import { drawRound, questionMap } from "../lib/pool";
+import { drawRound, hasCloze, questionMap } from "../lib/pool";
+import { ClozePassage } from "./ClozePassage";
 import ReadingQuiz from "./ReadingQuiz";
 import { loadReadingBest, readingByLesson } from "../lib/reading";
 import { liveEnd, liveEvent, liveLeaves, liveQuit, liveSplit, liveStart, liveStep } from "../lib/live";
@@ -69,6 +70,17 @@ function Rich({ text }: { text: string }) {
       )}
     </>
   );
+}
+
+// v10.6: คำที่ถูกของช่อง Cloze ที่ตอบไปแล้ว (และช่องปัจจุบันเมื่อเฉลยแล้ว) ไว้แสดงในบทอ่าน
+function clozeFilled(items: QuizItem[], cur: CourseQuestion, answered: boolean): Record<number, string> {
+  const out: Record<number, string> = {};
+  if (!cur.set || !cur.blank) return out;
+  for (const it of items) {
+    const b = it.q.blank;
+    if (it.q.set === cur.set && b && (b < cur.blank || (answered && b === cur.blank))) out[b] = it.q.options[it.q.answer];
+  }
+  return out;
 }
 
 function mergeProgressMaps(a: CourseProgress, b: CourseProgress): CourseProgress {
@@ -319,7 +331,7 @@ export default function CourseRoom({
   // จับเวลาทุกคน ข้อละ 45 วินาที (9 พ.ย.) · หมดเวลา → ข้ามข้อ · ช่วงทดลองเตือน+บันทึก
   const timeoutsRef = useRef(0);
   const timed = view === "QUIZ" && guarded && !!current && !answered;
-  const qLimit = current ? qTimeLimit(current.q.q + " " + current.q.options.join(" ")) : Q_TIME_MS;
+  const qLimit = current ? (current.q.type === "cloze" && current.q.blank === 1 ? CLOZE_FIRST_MS : qTimeLimit(current.q.q + " " + current.q.options.join(" "))) : Q_TIME_MS;
   const timeLeft = useQuestionTimer(timed, current ? `${idx}:${current.q.id}` : null, qLimit, () => {
     if (!current) return;
     timeoutsRef.current++;
@@ -763,6 +775,11 @@ export default function CourseRoom({
         >
           เริ่มทำแบบฝึกหัด {lesson.questions.length} ข้อ →
         </button>
+        {hasCloze(lesson) && (
+          <p className="text-center text-xs font-bold text-[#003399]/80 mt-2" data-cloze-note="1">
+            📖 3 ข้อท้ายเป็นบทอ่านสั้นแบบข้อสอบ (Cloze) · ช่องแรกให้เวลา {CLOZE_FIRST_MS / 1000} วินาที
+          </p>
+        )}
         <p className="text-center text-xs text-gray-500 mt-2">
           {cMode === "enforce" && !progress[lesson.id]?.passed
             ? `ถูก ${passNeed(lesson.questions.length, { mode: cMode, guarded: true, cm: "cam" })} ข้อขึ้นไปจึงผ่าน (ผิดได้ 20%) · ใช้กล้องทุกคน · จับเวลาข้อละ ${Q_TIME_MS / 1000} วินาที`
@@ -887,9 +904,13 @@ export default function CourseRoom({
         {splitHide && <SplitShield leftMs={guard.splitLeft} />}
         {shield && <CoverShield phone={cam.phone} reason={cam.faceReason} />}
         <div className="bg-gray-50 rounded-2xl p-4 mb-4" hidden={shield || splitHide} {...noCopyProps}>
-          <p className="text-base md:text-lg font-bold text-gray-900 leading-relaxed">
-            <Rich text={current.q.q} />
-          </p>
+          {current.q.type === "cloze" && current.q.passage && current.q.blank ? (
+            <ClozePassage passage={current.q.passage} blank={current.q.blank} filled={clozeFilled(items, current.q, answered)} />
+          ) : (
+            <p className="text-base md:text-lg font-bold text-gray-900 leading-relaxed">
+              <Rich text={current.q.q} />
+            </p>
+          )}
         </div>
 
         <div className="space-y-2 mb-4" hidden={shield || splitHide} {...noCopyProps}>
@@ -996,7 +1017,10 @@ export default function CourseRoom({
                 if (!q) return null;
                 return (
                   <div key={a.qid} className="border-2 border-rose-100 rounded-2xl p-3">
-                    <p className="text-sm font-bold text-gray-900 mb-1"><Rich text={q.q} /></p>
+                    <p className="text-sm font-bold text-gray-900 mb-1">
+                      {q.type === "cloze" && <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#003399]/10 text-[#003399] text-[10px] font-black align-middle" data-cloze-badge="1">📖 Cloze ช่อง {q.blank}</span>}
+                      <Rich text={q.q} />
+                    </p>
                     {a.skipped ? (
                       <p className="text-xs text-orange-700 font-bold">⏭ ถูกข้าม เพราะ{a.why === "face" ? "มีอะไรบังใบหน้า (จมูกขึ้นไป)" : a.why === "phone" ? "พบมือถือในกล้อง" : a.why === "split" ? "หน้าต่างแอปไม่เต็มจอ (แบ่งจอ)" : a.why === "cover" ? "มีหน้าต่างอื่นบังหน้าแอป" : a.why === "time" ? "หมดเวลา" : "ออกจากหน้าแอป"}ระหว่างทำ</p>
                     ) : (

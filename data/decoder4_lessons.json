@@ -1,6 +1,6 @@
 {
   "id": "decoder4",
-  "version": 3,
+  "version": 4,
   "title": "Root Words Decoder · Foundation",
   "titleTh": "ถอดรหัสคำศัพท์ ม.4",
   "subtitle": "ปูพื้นฐาน ปัจจัย • อุปสรรค • รากศัพท์ — 14 คาบ คาบละ 45 นาที ตรงกับแบบเรียน ม.4 · คาบละ 15 คำ",
@@ -4570,6 +4570,125 @@
           "answer": 3,
           "hint": "แยกชิ้น: fame + -ous",
           "explain": "**famous** = มีชื่อเสียง (fame + -ous)"
+        }
+      ],
+      "cloze": [
+        {
+          "id": "m05-c1",
+          "passage": "Last Friday, our school held a science fair. I felt [[1]] because I had to explain our water filter to the judges. Luckily, my partner's answers were clear and [[2]], so the judges nodded and smiled. Then the winners were announced, and the news was so [[3]] that we all jumped up from our chairs.",
+          "blanks": [
+            {
+              "options": [
+                "nervously",
+                "nerve",
+                "nervous",
+                "nerves"
+              ],
+              "answer": 2,
+              "hint": "ดูคำหน้าช่อง: felt ต้องตามด้วยคำชนิดใด",
+              "explain": "หลัง **felt** ต้องเป็นคุณศัพท์บอกความรู้สึก · nerve + -ous = **nervous** (ประหม่า, กังวล) · nervously เป็นกริยาวิเศษณ์ ใช้หลัง felt ไม่ได้"
+            },
+            {
+              "options": [
+                "logical",
+                "logic",
+                "logically",
+                "logician"
+              ],
+              "answer": 0,
+              "hint": "clear and ___ — and เชื่อมคำชนิดเดียวกัน (clear เป็นคุณศัพท์)",
+              "explain": "**clear** เป็นคุณศัพท์ และ and เชื่อมคำชนิดเดียวกัน ช่องนี้จึงต้องเป็นคุณศัพท์ · logic + -al = **logical** (มีเหตุผล) · logically เป็นกริยาวิเศษณ์"
+            },
+            {
+              "options": [
+                "excited",
+                "excitement",
+                "excite",
+                "exciting"
+              ],
+              "answer": 3,
+              "hint": "ข่าว (the news) เป็นสิ่งของ ที่ทำให้คนรู้สึกตื่นเต้น — ใช้ -ed หรือ -ing",
+              "explain": "the news เป็นสิ่งที่ทำให้คนรู้สึกตื่นเต้น → -ing · excite + -ing = **exciting** (น่าตื่นเต้น) · -ed ใช้กับคนที่รู้สึก เช่น we were excited"
+            }
+          ]
+        },
+        {
+          "id": "m05-c2",
+          "passage": "Behind our school stands an old wooden house that looks [[1]] at night. Some students believe it is haunted, but I have only ever seen a few kittens there, and kittens are [[2]]. Even so, the road beside the house has no lights, so walking there alone is [[3]].",
+          "blanks": [
+            {
+              "options": [
+                "mystery",
+                "mysteriously",
+                "mysterious",
+                "mysteries"
+              ],
+              "answer": 2,
+              "hint": "ดูคำหน้าช่อง: looks ต้องตามด้วยคำชนิดใด",
+              "explain": "หลัง **looks** ต้องเป็นคุณศัพท์ · mystery + -ous = **mysterious** (ลึกลับ) · mysteriously เป็นกริยาวิเศษณ์ ใช้หลัง looks ไม่ได้"
+            },
+            {
+              "options": [
+                "harm",
+                "harmless",
+                "harmlessly",
+                "harms"
+              ],
+              "answer": 1,
+              "hint": "ลูกแมวทำอะไรเราไม่ได้ — ต้องการคำที่แปลว่า “ไม่มีอันตราย”",
+              "explain": "kittens **are** + คุณศัพท์ · harm + -less = **harmless** (ไม่มีอันตราย) · harm เป็นคำนาม"
+            },
+            {
+              "options": [
+                "dangerous",
+                "dangerously",
+                "dangers",
+                "endanger"
+              ],
+              "answer": 0,
+              "hint": "เหตุผลอยู่ก่อนหน้า: ถนนข้างบ้านไม่มีไฟ",
+              "explain": "**is** + คุณศัพท์ · danger + -ous = **dangerous** (อันตราย) · dangerously เป็นกริยาวิเศษณ์ ใช้หลัง is ไม่ได้"
+            }
+          ]
+        },
+        {
+          "id": "m05-c3",
+          "passage": "Last weekend, our town festival had [[1]] activities, from food stalls to live music. A singer from Bangkok told [[2]] stories between songs, and the crowd laughed loudly. I had expected a long, dull evening, but I was not [[3]] for a single minute.",
+          "blanks": [
+            {
+              "options": [
+                "variety",
+                "vary",
+                "variously",
+                "various"
+              ],
+              "answer": 3,
+              "hint": "___ + activities — คำนามพหูพจน์ต้องมีคำขยายชนิดใดนำหน้า",
+              "explain": "หน้าคำนาม **activities** ต้องเป็นคุณศัพท์ · vary + -ous = **various** (หลากหลาย) · variety เป็นคำนาม"
+            },
+            {
+              "options": [
+                "humor",
+                "humorous",
+                "humorously",
+                "humorist"
+              ],
+              "answer": 1,
+              "hint": "เสียงหัวเราะของผู้ชมบอกว่าเรื่องที่เล่าเป็นแบบไหน",
+              "explain": "ขยายคำนาม **stories** ต้องเป็นคุณศัพท์ · humor + -ous = **humorous** (ตลก, มีอารมณ์ขัน) · ผู้ชมหัวเราะ จึงเข้ากับเรื่องตลก"
+            },
+            {
+              "options": [
+                "boring",
+                "bore",
+                "bored",
+                "boredom"
+              ],
+              "answer": 2,
+              "hint": "ประธานคือ I (คน) ผู้รู้สึก — ใช้ -ed หรือ -ing",
+              "explain": "ประธานคือ **I** (คน) เป็นผู้รู้สึก → -ed · bore + -ed = **bored** (รู้สึกเบื่อ) · boring ใช้กับสิ่งที่ทำให้เบื่อ"
+            }
+          ]
         }
       ]
     },

@@ -9,7 +9,7 @@
 // ไฟล์นี้ไม่ import Firebase หรือรายชื่อนักเรียน (รับ rows จากหน้าครู)
 // ─────────────────────────────────────────────────────────────
 import type { Course, CourseLesson, CourseProgress, LessonProgress } from "./courses";
-import { allQuestions } from "./pool";
+import { allQuestions, ticketQuota } from "./pool";
 
 export const TYPE_LABEL: Record<string, string> = {
   form: "เติมรูปคำ",
@@ -18,6 +18,7 @@ export const TYPE_LABEL: Record<string, string> = {
   context: "ชนิดคำจากบริบท",
   choose: "เลือกคำตามบริบท",
   trap: "กับดัก",
+  cloze: "Cloze (บทอ่านเติมคำ)",
 };
 export const typeLabel = (t: string) => TYPE_LABEL[t] ?? t;
 
@@ -85,11 +86,8 @@ export interface WeakReport {
   preliminary: boolean;   // true = ข้อมูลเบื้องต้น (บทที่มีข้อมูลพอ < MIN_LESSONS)
 }
 
-const quotaOf = (lesson: CourseLesson): Record<string, number> => {
-  const q: Record<string, number> = {};
-  for (const x of lesson.questions) q[x.type] = (q[x.type] ?? 0) + 1;
-  return q;
-};
+// v10.6: ใช้ ticketQuota (pool.ts) ที่เดียวกับตัวสุ่มรอบ — บทที่มี Cloze นับ cloze 3 ข้อ และ form น้อยลง 3 ข้อต่อรอบ
+const quotaOf = (lesson: CourseLesson): Record<string, number> => ticketQuota(lesson);
 const strip = (t: string) => t.replace(/\*\*/g, "");
 
 // ผลที่นับได้: ทำแล้ว (attempts > 0) และไม่ใช่ผลที่ถูกรีเซ็ตเพราะทำล่วงหน้า (early) — ผลพวกนั้นมี missed ปนจากรอบที่ไม่นับ
