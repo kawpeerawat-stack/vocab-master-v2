@@ -7,7 +7,7 @@
 //   - ถ้าไม่มีคลัง (หรือคลังน้อยกว่าจำนวนข้อ) ใช้ชุดเดิมแบบเดิมทุกประการ
 //   - ชุดเดิมไม่ถูกนำมาออกรอบที่มีคะแนน เมื่อมีคลังครบ — เฉลยท้ายแบบฝึกหัดจึงใช้ไม่ได้
 //   - v10.6 · Cloze: บทที่มี lesson.cloze (บทอ่านสั้น 3 ช่อง แบบข้อสอบ) ตั๋วยังเป็น 15 ข้อ = 12 ข้อจากคลัง + 1 ชุด Cloze ท้ายตั๋ว
-//     Cloze มาแทนข้อเติมรูปคำ (form) 3 ข้อ → ไม่มีชุดที่ใช้ได้ = ตั๋วเหมือนเดิมทุกอย่าง (ม.6 ไม่มี Cloze)
+//     Cloze มาแทนข้อ choose (ถ้ามี) หรือข้อเติมรูปคำ (form) รวม 3 ข้อ → ไม่มีชุดที่ใช้ได้ = ตั๋วเหมือนเดิมทุกอย่าง (ม.6 ไม่มี Cloze)
 //     ใช้ ticketQuota() ที่เดียวทั้งตอนสุ่มรอบและตอนคำนวณอัตราพลาดในหน้าครู (weak.ts)
 // ─────────────────────────────────────────────────────────────
 
@@ -72,10 +72,11 @@ export function ticketQuota(lesson: CourseLesson): Record<string, number> {
   const q: Record<string, number> = {};
   for (const x of lesson.questions) q[x.type] = (q[x.type] ?? 0) + 1;
   if (!hasCloze(lesson)) return q;
-  // Cloze มาแทนข้อเติมรูปคำก่อน → ข้อเลือกคำตามบริบท → ประเภทที่มีมากที่สุด
+  // Cloze มาแทนข้อ "เลือกคำเติมประโยค" (choose) ก่อน — ใกล้ Cloze ที่สุด (บทรหัสหน้าคำ/ราก) → ข้อเติมรูปคำ (form · บทรหัสท้ายคำ) → ประเภทที่มีมากที่สุด
+  // (บท 5 ไม่มี choose จึงแทน form 3 ข้อเหมือนเดิม)
   let left = CLOZE_BLANKS;
   while (left > 0) {
-    const t = (q.form ?? 0) > 0 ? "form" : (q.choose ?? 0) > 0 ? "choose" : Object.keys(q).sort((a, b) => q[b] - q[a])[0];
+    const t = (q.choose ?? 0) > 0 ? "choose" : (q.form ?? 0) > 0 ? "form" : Object.keys(q).sort((a, b) => q[b] - q[a])[0];
     if (!t || !(q[t] > 0)) break;
     q[t]--;
     if (q[t] === 0) delete q[t];
