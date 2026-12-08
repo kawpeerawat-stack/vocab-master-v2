@@ -261,8 +261,11 @@ export default function CourseRoom({
   };
   const needOf = (total: number) => Math.min(total, course?.passMin ?? total); // ถูกกี่ข้อจึงผ่าน
   const qn = lessons[0]?.questions.length ?? 0;
-  const passedCount = lessons.filter((l) => progress[l.id]?.passed).length;
-  const pct = lessons.length ? Math.round((passedCount / lessons.length) * 100) : 0;
+  // v10.8: บทที่ครูตั้ง "ข้าม" (skip) ไม่ต้องทำ ไม่นับในความก้าวหน้า · ห้องเรียนพิเศษ (extra) ไม่ใช้
+  const skipOf = (l: CourseLesson) => !extra && !!l.skip;
+  const activeLessons = lessons.filter((l) => !skipOf(l));
+  const passedCount = activeLessons.filter((l) => progress[l.id]?.passed).length;
+  const pct = activeLessons.length ? Math.round((passedCount / activeLessons.length) * 100) : 0;
 
   const scrollTop = () => {
     try {
@@ -471,7 +474,7 @@ export default function CourseRoom({
   };
 
   const lessonIndex = lesson ? lessons.findIndex((l) => l.id === lesson.id) : -1;
-  const nextLesson = lessonIndex >= 0 ? lessons[lessonIndex + 1] : undefined;
+  const nextLesson = lessonIndex >= 0 ? lessons.slice(lessonIndex + 1).find((l) => !skipOf(l)) : undefined;
 
   const unitsWithLessons = useMemo(() => {
     if (!course) return [];
@@ -509,7 +512,7 @@ export default function CourseRoom({
 
         <div className="bg-[#003399] rounded-2xl p-4 mb-5 text-white">
           <div className="flex items-baseline justify-between mb-2">
-            <span className="font-black text-[#FFD700]">ผ่านแล้ว {passedCount}/{lessons.length} {L}</span>
+            <span className="font-black text-[#FFD700]">ผ่านแล้ว {passedCount}/{activeLessons.length} {L}</span>
             <span className="text-sm font-bold">{pct}%</span>
           </div>
           <div className="h-3 bg-white/20 rounded-full overflow-hidden">
@@ -546,6 +549,21 @@ export default function CourseRoom({
               </h2>
               <div className="space-y-2">
                 {u.lessons.map((l) => {
+                  if (skipOf(l)) {
+                    return (
+                      <div key={l.id} data-lesson-skip={l.id} className="w-full text-left p-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 opacity-70 flex items-center gap-3">
+                        <span className="shrink-0 w-11 h-11 rounded-xl flex flex-col items-center justify-center font-black leading-none bg-gray-300 text-white">
+                          <span className="text-[9px] font-bold opacity-80">{L}</span>
+                          <span className="text-base">{l.hour}</span>
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block font-black text-gray-500 truncate">{l.titleTh}</span>
+                          <span className="block text-xs text-gray-400">{l.skipNote || `ภาคเรียนนี้ข้าม${L}นี้ — ไม่ต้องทำ`}</span>
+                        </span>
+                        <span className="shrink-0 text-[11px] font-black text-gray-500 bg-gray-100 px-2 py-1 rounded-full whitespace-nowrap">⏭ ข้าม</span>
+                      </div>
+                    );
+                  }
                   const p = progress[l.id];
                   const open = isOpen(l);
                   const od = openOn(l);

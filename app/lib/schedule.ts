@@ -25,13 +25,14 @@ export interface Schedule {
   tracks: SchedTrack[];
 }
 
-interface RawLesson { id: string; hour: number; titleTh?: string; start?: string }
+interface RawLesson { id: string; hour: number; titleTh?: string; start?: string; skip?: boolean }
 interface RawCourse { titleTh?: string; lessonWord?: string; classDays?: Record<string, number>; roomShift?: RoomShift; roomShiftFrom?: Record<string, string>; lessons: RawLesson[] }
 interface RawVocab { titleTh?: string; classDays?: Record<string, number>; weeks: { no: number; title?: string; start?: string }[] }
 
 export function buildSchedule(decoder: RawCourse, decoder4: RawCourse, vocab: RawVocab): Schedule {
+  // v10.8: บทที่ข้าม (skip) ไม่อยู่ในตาราง → ไม่ขึ้นงานค้างทั้งฝั่งนักเรียนและหน้าครู
   const lessons = (c: RawCourse): SchedItem[] =>
-    c.lessons.filter((l) => !!l.start).map((l) => ({ id: l.id, no: l.hour, title: l.titleTh || "", start: l.start! }));
+    c.lessons.filter((l) => !!l.start && !l.skip).map((l) => ({ id: l.id, no: l.hour, title: l.titleTh || "", start: l.start! }));
   return {
     tracks: [
       { key: "decoder", kind: "lesson", icon: "🧩", name: decoder.titleTh || "ถอดรหัสคำศัพท์", unit: decoder.lessonWord || "บท", grade: "6", classDays: decoder.classDays || {}, roomShift: decoder.roomShift || {}, roomShiftFrom: decoder.roomShiftFrom || {}, items: lessons(decoder) },

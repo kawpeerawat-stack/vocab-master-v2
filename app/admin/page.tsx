@@ -261,7 +261,9 @@ export default function AdminDashboard() {
 
   const gradeInfo = GRADES.find((g) => g.grade === grade) ?? GRADES[0];
   const scopeLabel = roomFilter === "ALL" ? `${gradeInfo.label} ทุกห้อง` : `ม.${roomFilter}`;
-  const lessons = course?.lessons ?? [];
+  // v10.8: บทที่ครูตั้ง "ข้าม" (skip) ไม่อยู่ในสมุดคะแนน/สรุป (ผลที่เคยทำไว้ยังอยู่ในระบบ) · เลขบทสูงสุดไว้ให้ปุ่มเปิดล่วงหน้า
+  const lessons = useMemo(() => (course?.lessons ?? []).filter((l) => !l.skip), [course]);
+  const maxHour = useMemo(() => Math.max(0, ...(course?.lessons ?? []).map((l) => l.hour)), [course]);
   const L = course?.lessonWord ?? "บท"; // ฉบับ ม.4 เรียกว่า "คาบ"
   // สัปดาห์ 1–2 ทำล่วงหน้า → อนุโลมนับผ่าน (ป้าย "อ")
   //   v10.3: + ผลที่ทำตามตารางเดิมก่อนครูเลื่อนวันเปิด (legacy) ก็ติดป้าย "อ" เช่นกัน
@@ -736,7 +738,7 @@ export default function AdminDashboard() {
                                   </div>
                                 )}
                                 {!r.inRoster && <div className="text-[10px] text-gray-400 truncate max-w-[260px]">{r.emails.join(" / ")}</div>}
-                                <UnlockButton ids={r.ids} keyName={courseId} current={r.unlock} max={lessons.length} unit={L} />
+                                <UnlockButton ids={r.ids} keyName={courseId} current={r.unlock} max={maxHour} unit={L} />
                               </td>
                               {shownLessons.map((l) => {
                                 const p = r.progress[l.id];

@@ -113,6 +113,7 @@ export function buildWeakReport(course: Course, rows: WeakRow[]): WeakReport {
   const everyone = new Set<string>();
 
   for (const lesson of course.lessons) {
+    if (lesson.skip) continue; // v10.8: บทที่ข้ามไม่อยู่ในรายงาน
     const quota = quotaOf(lesson);
     const qById = new Map(allQuestions(lesson).map((q) => [q.id, q] as const));
     const typeAgg: Record<string, { asked: number; missed: number }> = {};
