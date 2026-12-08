@@ -6,9 +6,9 @@
 //   legacy  = ทำถูกต้องตามตารางเดิม ก่อนครูเลื่อนวันเปิด (roomShift) → นับผ่านพร้อมป้าย "อ" · ไม่ตัดสินย้อนหลัง
 //             เกณฑ์: ห้องนั้นมีการเลื่อนบทนี้ + ทำก่อนเวลา roomShiftFrom ที่ตารางเลื่อนขึ้นระบบจริง + ไม่ก่อนวันเปิดตามตารางเดิม
 import { GRACE_UNTIL, thaiDayOf } from "./early";
-import { openDay, openDayOf, shiftWeeksOf, type RoomShift } from "./sync";
+import { openDay, openDayOf, shiftWeeksOf, type RoomOpen, type RoomShift } from "./sync";
 
-export type JudgeCourse = { classDays?: Record<string, number>; roomShift?: RoomShift; roomShiftFrom?: Record<string, string> };
+export type JudgeCourse = { classDays?: Record<string, number>; roomShift?: RoomShift; roomShiftFrom?: Record<string, string>; roomOpen?: RoomOpen };
 export type Verdict = "counted" | "early" | "graced" | "legacy";
 export type ResultTimes = { firstAt?: number; passedAt?: number; lastAt?: number };
 

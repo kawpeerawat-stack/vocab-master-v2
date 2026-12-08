@@ -177,13 +177,27 @@ export function shiftWeeksOf(roomShift: RoomShift | undefined | null, room: stri
   const w = room ? roomShift?.[room]?.[String(no)] : undefined;
   return typeof w === "number" && Number.isFinite(w) ? Math.trunc(w) : 0;
 }
-// วันเปิดบท no ของห้อง room ตามคอร์สนี้ (รวมวันเรียนของห้อง + การเลื่อนรายห้อง)
+// v10.9 · วันเปิดบทรายห้องแบบระบุวันที่ตรง ๆ (YYYY-MM-DD) — ใช้เมื่อครูต้องการให้ห้องใดห้องหนึ่งเปิดบทนั้น "ตั้งแต่วันที่กำหนด" โดยไม่รอวันเรียนของห้อง
+//   ตารางอยู่ในไฟล์คอร์ส (data/*.json → roomOpen) รูปแบบ { "6/1": { "6": "2026-12-08" } } = ห้อง 6/1 เปิดบทที่ 6 วันที่ 8 ธ.ค. 2569
+//   มีผลแทนทั้งวันเรียนของห้องและ roomShift ของบทนั้น · ห้อง/บทที่ไม่อยู่ในตาราง หรือรูปแบบวันที่ผิด = ใช้วันเปิดตามปกติ · ลบคีย์ออก = กลับเป็นปกติ
+export type RoomOpen = Record<string, Record<string, string>>;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+export function fixedOpenOf(roomOpen: RoomOpen | undefined | null, room: string | null | undefined, no: number): string | null {
+  const v = room ? roomOpen?.[room]?.[String(no)] : undefined;
+  if (typeof v !== "string" || !ISO_DAY.test(v)) return null;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? v : null; // กันวันที่ไม่มีจริง เช่น 2026-02-30
+}
+// วันเปิดบท no ของห้อง room ตามคอร์สนี้ (รวมวันเรียนของห้อง + การเลื่อนรายห้อง + วันเปิดที่ระบุตรง ๆ)
 export function openDayOf(
-  course: { classDays?: Record<string, number>; roomShift?: RoomShift } | undefined | null,
+  course: { classDays?: Record<string, number>; roomShift?: RoomShift; roomOpen?: RoomOpen } | undefined | null,
   start: string | undefined,
   room: string | null | undefined,
   no: number
 ): string | null {
+  if (!start) return null;
+  const fixed = fixedOpenOf(course?.roomOpen, room, no);
+  if (fixed) return fixed;
   return openDay(start, room, course?.classDays, shiftWeeksOf(course?.roomShift, room, no));
 }
 const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
